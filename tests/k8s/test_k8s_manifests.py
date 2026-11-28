@@ -141,3 +141,125 @@ def test_simulator_image_is_built_from_git_only():
     ignored = (ROOT / ".dockerignore").read_text(encoding="utf-8").split()
     for s in sources:
         assert not any(s.startswith(i.rstrip("/")) for i in ignored), s
+
+
+# ---------------------------------------------------------------- Aliénor's services
+
+SERVICES = {"alert-check": 8002, "alert-service": 8003, "carbon-scheduler": 8004, "doctor-dashboard": 8501}
+
+
+def deployment(name):
+    return find(K8S / f"{name}.yaml", "Deployment", name)[0]
+
+
+def container(name):
+    return deployment(name)["spec"]["template"]["spec"]["containers"][0]
+
+
+@pytest.mark.parametrize("name", sorted(SERVICES))
+def test_service_image_port_and_dockerfile_fit(name):
+    c = container(name)
+    assert c["image"] == f"{name}:dev" and c["imagePullPolicy"] == "IfNotPresent"
+    port = SERVICES[name]
+    assert c["ports"][0]["containerPort"] == port
+    assert f"EXPOSE {port}" in (ROOT / "services" / name / "Dockerfile").read_text(encoding="utf-8")
+    svc = find(K8S / f"{name}.yaml", "Service", name)[0]
+    assert svc["spec"]["selector"] == {"app": name} and svc["spec"]["ports"][0]["port"] == port
+    assert c["resources"]["requests"] and c["resources"]["limits"]
+
+
+@pytest.mark.parametrize("name", sorted(SERVICES))
+def test_every_secret_key_exists(name):
+    secret = find(K8S / "apnea-config.yaml", "Secret", "apnea-db")[0]["stringData"]
+    for e in container(name).get("env", []):
+        ref = e.get("valueFrom", {}).get("secretKeyRef")
+        if ref:
+            assert ref["name"] == "apnea-db" and ref["key"] in secret, (name, ref)
+
+
+def test_db_users_match_the_table_owners():
+    secret = find(K8S / "apnea-config.yaml", "Secret", "apnea-db")[0]["stringData"]
+    users = (ROOT / "db" / "init" / "08_create_users.sql").read_text()
+    for key in ("alert-service", "carbon-scheduler", "doctor-dashboard"):
+        user = urlparse(secret[key]).username
+        assert user == key.replace("-", "_") and f"'{user}'" in users
+
+
+def test_prometheus_scrapes_the_metrics_port():
+    for name, port in SERVICES.items():
+        if name == "doctor-dashboard":
+            continue                                    # Streamlit has no /metrics
+        ann = deployment(name)["spec"]["template"]["metadata"]["annotations"]
+        assert ann["prometheus.io/scrape"] == "true" and ann["prometheus.io/port"] == str(port)
+    job = find(K8S / "jobs" / "device-simulator.yaml", "Job")[0]["spec"]["template"]
+    assert job["metadata"]["annotations"]["prometheus.io/port"] == "8005"
+
+
+def test_carbon_scheduler_may_only_patch_the_detector():
+    docs_ = docs(K8S / "carbon-scheduler.yaml")
+    role = next(d for d in docs_ if d["kind"] == "Role")
+    for rule in role["rules"]:
+        assert rule["resourceNames"] == ["apnea-detector"] and set(rule["verbs"]) <= {"get", "patch"}
+    binding = next(d for d in docs_ if d["kind"] == "RoleBinding")
+    sa = deployment("carbon-scheduler")["spec"]["template"]["spec"]["serviceAccountName"]
+    assert binding["subjects"][0]["name"] == sa and binding["roleRef"]["name"] == role["metadata"]["name"]
+    env = {e["name"]: e.get("value") for e in container("carbon-scheduler")["env"]}
+    assert env["K8S_ACTUATE"] == "1"
+    hpa = find(K8S / "apnea-detector.yaml", "HorizontalPodAutoscaler")[0]
+    assert int(env["MAX_PODS_LOW"]) == hpa["spec"]["maxReplicas"] and int(env["MAX_PODS_HIGH"]) >= 1
+    assert deployment("carbon-scheduler")["spec"]["replicas"] == 1
+
+
+def test_carbon_scheduler_patch_fits_the_detector_manifest():
+    """The patch of carbon_scheduler.py has the same shape as the affinity in apnea-detector.yaml."""
+    import carbon_scheduler as C
+    patch = C.affinity_patch("PL")["spec"]["template"]["spec"]["affinity"]
+    have = find(K8S / "apnea-detector.yaml", "Deployment")[0]["spec"]["template"]["spec"]["affinity"]
+    assert set(patch) == set(have) and set(patch["nodeAffinity"]) == set(have["nodeAffinity"])
+    term_p = patch["nodeAffinity"]["preferredDuringSchedulingIgnoredDuringExecution"][0]
+    term_h = have["nodeAffinity"]["preferredDuringSchedulingIgnoredDuringExecution"][0]
+    assert term_p["preference"]["matchExpressions"][0]["key"] == term_h["preference"]["matchExpressions"][0]["key"]
+
+
+def test_alert_path_is_never_moved_or_scaled():
+    """ADR 0002: alert-check and alert-service have no node affinity and no HPA."""
+    for name in ("alert-check", "alert-service"):
+        assert "affinity" not in deployment(name)["spec"]["template"]["spec"]
+        assert not [d for d in docs(K8S / f"{name}.yaml") if d["kind"] == "HorizontalPodAutoscaler"]
+
+
+def test_apps_sh_builds_and_waits_for_every_service():
+    apps = (K8S / "apps.sh").read_text()
+    for name in SERVICES:
+        assert name in re.search(r'IMAGES="([^"]+)"', apps).group(1)
+        assert name in re.search(r'DEPLOYMENTS="([^"]+)"', apps).group(1)
+
+
+# ---------------------------------------------------------------- monitoring (k8s/monitoring/)
+
+
+def test_monitoring_configmaps_are_made_by_install_sh():
+    install = (K8S / "monitoring" / "install.sh").read_text()
+    made = set(re.findall(r"^cm ([a-z-]+) ", install, re.M))
+    used = set()
+    for f in ("prometheus.yaml", "grafana.yaml"):
+        for d in docs(K8S / "monitoring" / f):
+            if d["kind"] == "Deployment":
+                used |= {v["configMap"]["name"] for v in d["spec"]["template"]["spec"]["volumes"]}
+    assert used and used <= made
+    for path in re.findall(r"--from-file=(?:[\w.]+=)?(monitoring/[\w/.-]+)", install):
+        assert (ROOT / path.rstrip("/")).exists() or list(ROOT.glob(path)), path
+
+
+def test_kafka_exporter_uses_the_strimzi_bootstrap():
+    dep = find(K8S / "monitoring" / "kafka-exporter.yaml", "Deployment")[0]
+    args = dep["spec"]["template"]["spec"]["containers"][0]["args"]
+    assert f"--kafka.server={config()['KAFKA_BOOTSTRAP']}" in args
+    assert dep["spec"]["template"]["metadata"]["annotations"]["prometheus.io/port"] == "9308"
+
+
+def test_prometheus_keeps_a_week_for_the_drift_rules():
+    dep = find(K8S / "monitoring" / "prometheus.yaml", "Deployment")[0]
+    args = " ".join(dep["spec"]["template"]["spec"]["containers"][0]["args"])
+    days = int(re.search(r"retention.time=(\d+)d", args).group(1))
+    assert days > 7                                            # rules use "offset 1w"

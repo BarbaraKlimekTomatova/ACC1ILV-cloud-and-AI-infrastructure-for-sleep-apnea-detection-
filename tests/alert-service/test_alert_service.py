@@ -14,7 +14,8 @@ def alert(minute=7, night="ucddb025"):
 
 
 class FakeTable:
-    """Like the alerts table: skips the same night + minute, FK error for unknown nights."""
+    """Like INSERT_SQL: skips an alert of the same night less than `window` minutes away,
+    FK error for unknown nights."""
 
     def __init__(self, nights=("ucddb025",), appears_after=None):
         self.nights, self.rows, self.calls, self.appears_after = set(nights), [], 0, appears_after
@@ -25,7 +26,8 @@ class FakeTable:
             self.nights.add(p["night_id"])
         if p["night_id"] not in self.nights:
             raise S.MissingNight(p["night_id"])
-        if any((r["night_id"], r["minute"]) == (p["night_id"], p["minute"]) for r in self.rows):
+        if any(r["night_id"] == p["night_id"] and abs(r["minute"] - p["minute"]) < p["window"]
+               for r in self.rows):
             return None
         self.rows.append(p)
         return len(self.rows), p["detected_at"] + timedelta(seconds=0.3)
@@ -100,13 +102,37 @@ class FakeConsumer:
 
 
 def test_loop_stores_rows_and_offsets():
-    vals = [json.dumps(alert(1)).encode(), json.dumps(alert(1)).encode(), b"garbage", json.dumps(alert(2)).encode()]
+    vals = [json.dumps(alert(1)).encode(), json.dumps(alert(1)).encode(), b"garbage",
+            json.dumps(alert(2)).encode(), json.dumps(alert(12)).encode()]
     c, db = FakeConsumer(vals), FakeTable()
     S.run(c, db, stop=lambda: not c.queue)
     assert c.topics == ["alerts"]
-    assert [r["minute"] for r in db.rows] == [1, 2] and len(c.stored) == 4
+    assert [r["minute"] for r in db.rows] == [1, 12] and len(c.stored) == 5   # minute 2 is grouped
+
+
+def test_grouped_alerts_at_most_one_per_10_minutes():
+    db = FakeTable()
+    results = [S.store(db, parsed(alert(m)), window=10) for m in (100, 101, 105, 109, 110, 125)]
+    assert [r if isinstance(r, str) else r[0] for r in results] == [
+        "stored", "duplicate", "duplicate", "duplicate", "stored", "stored"]
+    assert [r["minute"] for r in db.rows] == [100, 110, 125]
+
+
+def test_grouping_is_per_night():
+    db = FakeTable(nights=("ucddb025", "ucddb010"))
+    assert S.store(db, parsed(alert(5)), window=10)[0] == "stored"
+    assert S.store(db, parsed(alert(6, night="ucddb010")), window=10)[0] == "stored"
+
+
+def test_window_1_only_skips_the_same_minute():
+    db = FakeTable()
+    assert S.store(db, parsed(alert(5)), window=1)[0] == "stored"
+    assert S.store(db, parsed(alert(6)), window=1)[0] == "stored"
+    assert S.store(db, parsed(alert(6)), window=1) == "duplicate"
+    assert S.row_params(parsed(alert()), window=0)["window"] == 1       # never below 1
 
 
 def test_sql_skips_duplicates_and_returns_stored_at():
     sql = " ".join(S.INSERT_SQL.split())
     assert "WHERE NOT EXISTS" in sql and "RETURNING alert_id, stored_at" in sql
+    assert "abs(minute - %(minute)s) < %(window)s" in sql
