@@ -10,7 +10,7 @@ Repeat it with [RUN.md](../RUN.md), section 2.
 | Scalability | detector scales 1 → 3 pods under load and back | 1 → 3 pods during the burst (HPA at 45 % / 70 % CPU right after), 2018 / 2018 minutes analysed | ✅ | Barbara |
 | Deadline | every night analysed before 08:00 | 5 / 5 nights `deadline_met = true` | ✅ (see note) | Barbara |
 | Alert latency | alert at the doctor within 5 s | `alert_service_latency_seconds`, needs alert-check and alert-service in the cluster | 🟡 | Aliénor |
-| No data loss | a night survives a stopped service or one stopped Kafka broker | needs 3 Kafka brokers (the base has 1 now) | 🟡 | Aliénor |
+| No data loss | a night survives a stopped service or a restart of the Kafka broker (locally 1 broker with a persistent volume; on GKE 3 brokers survive one broker down, ADR 0001) | to measure: restart the broker pod during a night, all minutes still arrive | 🟡 | Aliénor |
 
 ## Scalability (HPA)
 

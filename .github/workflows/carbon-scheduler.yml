@@ -1,0 +1,37 @@
+# carbon-scheduler CI (UC5: carbon mode, moving and scaling the detector, starting the training Job): unit tests (no Kafka, database or cluster needed), then the image build. Owner: Aliénor.
+name: carbon-scheduler
+
+on:
+  push:
+    paths:
+      - "services/carbon-scheduler/**"
+      - "tests/carbon-scheduler/**"
+      - "kafka/schemas/**"
+      - ".github/workflows/carbon-scheduler.yml"
+  pull_request:
+    paths:
+      - "services/carbon-scheduler/**"
+      - "tests/carbon-scheduler/**"
+      - "kafka/schemas/**"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r services/carbon-scheduler/requirements.txt pytest==8.3.4
+      - name: Tests
+        run: pytest tests/carbon-scheduler
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -f services/carbon-scheduler/Dockerfile -t carbon-scheduleri .

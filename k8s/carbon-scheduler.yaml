@@ -1,8 +1,9 @@
-# carbon-scheduler (UC5, ADR 0003, ADR 0004). Owner: Aliénor.
+# carbon-scheduler (UC5, ADR 0003, ADR 0004, ADR 0005). Owner: Aliénor.
 # Simulates the carbon intensity of AT / NO / PL, sends carbon-signal, logs carbon_decisions and
 # (K8S_ACTUATE=1) makes the cluster follow:
 #   * cleanest region -> nodeAffinity of deployment/apnea-detector (Kubernetes moves the pod)
 #   * high_carbon     -> maxReplicas of hpa/apnea-detector = 1, low_carbon -> 3
+#   * low_carbon and the newest model is older than 7 days -> a Job from cronjob/model-trainer (UC7)
 # Exactly 1 pod: two schedulers would fight over the detector.
 apiVersion: apps/v1
 kind: Deployment
@@ -42,6 +43,10 @@ spec:
               value: "3"
             - name: MAX_PODS_HIGH
               value: "1"
+            - name: TRAINER_CRONJOB                   # template of the training Job (UC7)
+              value: "model-trainer"
+            - name: TRAIN_EVERY_DAYS                  # weekly training in a low-carbon window (ADR 0005)
+              value: "7"
             - name: FORCE_MODE                        # demo: low_carbon / high_carbon
               value: ""
             - name: SPEED                             # demo: 60 = one simulated minute per second
@@ -89,6 +94,14 @@ rules:
     resources: ["horizontalpodautoscalers"]
     resourceNames: ["apnea-detector"]
     verbs: ["get", "patch"]
+  # training in a low-carbon window (ADR 0005): read the template, start a Job from it
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    resourceNames: ["model-trainer"]
+    verbs: ["get"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]                    # create cannot be limited by name in RBAC
+    verbs: ["create", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -1,7 +1,6 @@
 """ahi-triage tests in one file: AHI, severity, deadline, duplicates, safe Kafka offsets,
 and the results table with a real PostgreSQL (optional). No Kafka needed."""
 
-import json
 import os
 import sys
 import uuid
@@ -10,7 +9,6 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
-from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "services" / "ahi-triage"))
@@ -20,9 +18,16 @@ import ahi_triage as T  # noqa: E402
 VIE = ZoneInfo("Europe/Vienna")
 
 
-def errors(topic, message):
-    schema = json.loads((ROOT / "kafka" / "schemas" / f"{topic}-value.schema.json").read_text())
-    return [e.message for e in Draft202012Validator(schema).iter_errors(message)]
+def row_errors(result, with_llm=False):
+    """What is missing or wrong for one results row (db/init/03_results.sql). The LLM columns
+    come only after add_summary(), so they are checked only with with_llm=True."""
+    cols = [c for c in T.Results.COLUMNS if with_llm or not c.startswith("llm_")]
+    problems = [f"missing {c}" for c in cols if c not in result]
+    if result.get("severity") not in ("normal", "mild", "moderate", "severe"):
+        problems.append(f"severity {result.get('severity')!r}")
+    if not result.get("ahi", -1) >= 0:
+        problems.append(f"ahi {result.get('ahi')!r}")
+    return problems
 
 
 def at(h, m=0, day=21):
@@ -31,7 +36,7 @@ def at(h, m=0, day=21):
 
 def event(minute, kind="normal", is_last=False, night_id="ucddb013", model="accurate"):
     msg = {"patient_id": "P03", "night_id": night_id, "minute": minute, "event": kind,
-           "probability": 0.9, "model": model, "model_version": f"{model}-v1",
+           "probability": 0.9, "model": model, "model_version": "accurate-v0" if model == "accurate" else "rule-v1",
            "carbon_mode": "low_carbon" if model == "accurate" else "high_carbon", "region": "NO",
            "is_last": is_last, "sent_at": "2026-11-20T23:00:00+00:00"}
     if is_last:
@@ -75,7 +80,7 @@ def test_summary_and_co2_of_the_llm_call():
     s = T.add_summary(r, generate=fake)
     assert s["llm_summary"] == "Mild sleep apnea." and s["llm_model"] == T.LLM_MODEL
     assert s["llm_gco2"] == pytest.approx(2 * T.LLM_WATTS / 3.6e6 * 35, rel=1e-3)
-    assert errors("night-results", s) == []
+    assert row_errors(s, with_llm=True) == []
 
 
 def test_no_llm_answer_saves_the_result_without_summary():
@@ -84,7 +89,7 @@ def test_no_llm_answer_saves_the_result_without_summary():
     s = T.add_summary(finished_night(), generate=down)       # UC2 A4
     assert s["llm_summary"] is None and s["llm_model"] is None and s["llm_gco2"] is None
     assert s["ahi"] == 6.0
-    assert errors("night-results", s) == []
+    assert row_errors(s, with_llm=True) == []
 
 
 # ---------------------------------------------------------------- AHI and severity
@@ -102,7 +107,7 @@ def test_one_hour_with_six_events():
     assert r["event_count"] == 6 and r["apnea_count"] == 3 and r["hypopnea_count"] == 3
     assert r["model"] == "accurate" and r["region"] == "NO" and r["gco2"] == 0.0007
     assert r["deadline_met"] is True
-    assert errors("night-results", r) == []
+    assert row_errors(r) == []
 
 
 def test_duplicate_minute_counted_once():
@@ -122,7 +127,7 @@ def test_fast_model_has_no_apnea_hypopnea_split():
     r = [t.handle(m) for m in msgs][-1]
     assert r["event_count"] == 2 and r["ahi"] == 4.0
     assert r["apnea_count"] is None and r["hypopnea_count"] is None
-    assert errors("night-results", r) == []
+    assert row_errors(r) == []
 
 
 def test_deadline():

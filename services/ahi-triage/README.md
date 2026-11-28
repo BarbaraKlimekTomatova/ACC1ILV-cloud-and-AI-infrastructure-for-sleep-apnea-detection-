@@ -4,7 +4,7 @@ UC2 steps 6–10. Owner: Barbara. Everything is in `ahi_triage.py`, start with
 `python services/ahi-triage/ahi_triage.py`.
 
 ```
-apnea-events ──► ahi-triage ──► results (PostgreSQL) ──► night-results ──► doctor-dashboard
+apnea-events ──► ahi-triage ──► results (PostgreSQL) ──► doctor-dashboard reads it (UC4)
  (one per minute)   counts the night, at is_last: AHI + severity
 ```
 
@@ -15,7 +15,7 @@ apnea-events ──► ahi-triage ──► results (PostgreSQL) ──► night
    - **severity**: normal < 5 · mild 5–15 · moderate 15–30 · severe ≥ 30
    - **deadline_met**: finished before 08:00 (Europe/Vienna); `DEMO_TIME` works like in the detector
    - `model`, `model_version`, `carbon_mode`, `region`, `kwh`, `gco2` from the last message
-3. Saves one row in `results` (DB user `ahi_triage`) and sends `night-results`.
+3. Saves one row in `results` (DB user `ahi_triage`). No Kafka message: the dashboard reads the table.
 
 **Simplification:** the detector gives one event per minute, not every single apnea, and we
 only know the length of the recording, not the hours of sleep. So our AHI is "minutes with an

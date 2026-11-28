@@ -1,0 +1,5 @@
+# doctor-dashboard: Streamlit page on PostgreSQL (UC4)
+#
+# Python 3.12, 3.13 or 3.14 (the Docker image and CI use 3.12)
+streamlit==1.60.0               # brings pandas
+psycopg[binary]==3.3.8

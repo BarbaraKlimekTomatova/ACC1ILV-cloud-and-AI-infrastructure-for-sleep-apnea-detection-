@@ -24,7 +24,7 @@ patients are invented (`db/init/09_insert_demo_patients.sql`).
 | Data | Where | Content | Kept | How it is deleted |
 | --- | --- | --- | --- | --- |
 | Raw minutes of a night | Kafka `raw-signals` | SpO₂ 1 Hz, airflow / chest / belly 4 Hz | **7 days** | `retention.ms = 604800000` on every topic ([k8s/base/kafka-topics.yaml](../k8s/base/kafka-topics.yaml), `docker-compose.yml`) |
-| Events, results, alerts, carbon mode | Kafka `apnea-events`, `night-results`, `alerts`, `carbon-signal` | per-minute events, AHI, alert minutes | **7 days** | same |
+| Events, alerts, carbon mode | Kafka `apnea-events`, `alerts`, `carbon-signal` | per-minute events, AHI, alert minutes | **7 days** | same |
 | Whole night (signals) | PostgreSQL `raw_nights` | the same signals as one JSON array per signal | **90 days after the doctor reviewed the night** | [`db/maintenance/retention.sql`](../db/maintenance/retention.sql) empties the 4 arrays; the row stays because results, alerts and decisions point to it |
 | Result of a night | `results` | AHI, severity, model, gCO₂, LLM summary | medical record | not deleted by the system (documentation duty of the doctor; in Austria 10 years, § 51 ÄrzteG) |
 | Urgent alerts | `alerts` | night, minute, lowest SpO₂, times | medical record | as `results` |

@@ -9,17 +9,19 @@ Input:   data/clean/signals/<night>.npz   (from 02_clean.py)
          data/clean/splits.json
 Output:  kafka/messages/raw-signals/<night>.jsonl   one line = one minute = one message
 
-Our system has 5 Kafka topics. They are listed below in the order the data
+Our system has 4 Kafka topics. They are listed below in the order the data
 flows through the system (best practice: read the file top to bottom and you
 follow one night from the device to the doctor; the control topic is last).
 
     1. raw-signals    device-simulator  -> apnea-detector, alert-check   (Aliénor)
     2. alerts         alert-check       -> alert-service                 (Aliénor)
     3. apnea-events   apnea-detector    -> ahi-triage                    (Barbara)
-    4. night-results  ahi-triage        -> doctor-dashboard              (Barbara)
-    5. carbon-signal  carbon-scheduler  -> apnea-detector                (Aliénor)
+    4. carbon-signal  carbon-scheduler  -> apnea-detector, model-trainer (Aliénor)
 
-Only message 1 is built from our data files. Messages 2-5 are built by the
+The result of a night is not a topic: ahi-triage saves it in the table results and the
+doctor-dashboard reads it from there (UC4). One topic less = less to run and to keep.
+
+Only message 1 is built from our data files. Messages 2-4 are built by the
 services while the system runs; their builders are here so the whole team
 uses the same message shape (field names, types) in one place.
 
@@ -195,49 +197,7 @@ def build_apnea_event_message(patient_id, night_id, minute, event, probability,
     return message
 
 
-# ---------------------------------------------------------------- 4. night-results
-
-
-def build_night_result_message(patient_id, night_id, ahi, severity,
-                               event_count=None, apnea_count=None,
-                               hypopnea_count=None, minutes=None,
-                               model=None, model_version=None,
-                               carbon_mode=None, region=None,
-                               kwh=None, gco2=None, deadline_met=None,
-                               llm_summary=None, llm_model=None, llm_gco2=None):
-    """Topic night-results, AHI and severity of one finished night.
-
-    The same fields as the table results, so ahi-triage can send the row
-    it just saved, and the dashboard does not need to read the database
-    to show a new night.
-    """
-    if severity not in ("normal", "mild", "moderate", "severe"):
-        raise ValueError(f"unknown severity {severity!r}")
-
-    return {
-        "patient_id": patient_id,          # Kafka key
-        "night_id": night_id,
-        "ahi": round(float(ahi), 1),       # events per hour
-        "severity": severity,
-        "event_count": event_count,        # apnea + hypopnea (+ untyped)
-        "apnea_count": apnea_count,
-        "hypopnea_count": hypopnea_count,
-        "minutes": minutes,                # length of the night
-        "model": model,
-        "model_version": model_version,
-        "carbon_mode": carbon_mode,
-        "region": region,
-        "kwh": kwh,
-        "gco2": gco2,
-        "deadline_met": deadline_met,      # ready before 08:00?
-        "finished_at": datetime.now(timezone.utc).isoformat(),
-        "llm_summary": llm_summary,        # 2 sentences from the local LLM (ADR 0009), None = no summary
-        "llm_model": llm_model,
-        "llm_gco2": llm_gco2,
-    }
-
-
-# ---------------------------------------------------------------- 5. carbon-signal
+# ---------------------------------------------------------------- 4. carbon-signal
 
 
 def build_carbon_signal_message(region, intensity_g_per_kwh, mode):

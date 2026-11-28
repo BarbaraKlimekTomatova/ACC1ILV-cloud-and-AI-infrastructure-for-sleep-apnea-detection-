@@ -1,4 +1,10 @@
 @startuml AB_UC1-UC3_process-one-night
+skinparam legend {
+  BackgroundColor #F7F8FA
+  BorderColor #D5D9DE
+  FontColor #333333
+  FontSize 11
+}
 skinparam dpi 200
 skinparam shadowing false
 skinparam defaultFontName Arial
@@ -40,7 +46,6 @@ queue "apnea-events" as AE
 participant "ahi-triage" as TRI
 participant "Ollama\n(local LLM)" as LLM
 database "PostgreSQL" as DB
-queue "night-results" as NR
 
 CS ->> DET : carbon mode, region, intensity\n(when it changes, UC5)
 activate DET
@@ -130,7 +135,6 @@ group UC2 – result of the night (after the last minute, is_last)
   activate DB
   DB --> TRI : result_id
   deactivate DB
-  TRI ->> NR : night result (the dashboard shows it, UC4)
   deactivate TRI
 end
 

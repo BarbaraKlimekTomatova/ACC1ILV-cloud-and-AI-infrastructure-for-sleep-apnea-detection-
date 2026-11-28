@@ -1,0 +1,55 @@
+@startuml AB_component-database
+skinparam legend {
+  BackgroundColor #F7F8FA
+  BorderColor #D5D9DE
+  FontColor #333333
+  FontSize 11
+}
+skinparam dpi 200
+skinparam linetype polyline
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam ArrowColor #444444
+skinparam nodesep 30
+skinparam ranksep 70
+skinparam component {
+  BorderColor #444444
+  BackgroundColor #FFFFFF
+  StereotypeFontSize 11
+}
+skinparam interface {
+  BorderColor #444444
+  BackgroundColor #FFFFFF
+}
+title Component diagram – database (PostgreSQL, one writer per table)
+
+legend bottom left
+  |= Colour |= Meaning |
+  |<#DBEAFE> | component of Barbara |
+  |<#EDE9FE> | component of Aliénor |
+  |<#F3F4F6> | infrastructure component |
+  Ball (lollipop) = **provided** interface; dashed arrow <<use>> = the component **requires** it
+  (the same as a socket, drawn as arrows because six components need the one SQL interface).
+  PostgreSQL provides one SQL interface; every service has its own DB user and writes only
+  its own table (ADR 0007), written in its box. Every service may read all tables.
+endlegend
+
+component "PostgreSQL\n(database sleep_apnea)" as DB <<infrastructure>> #F3F4F6
+() "        SQL" as I_SQL
+DB -up- I_SQL
+
+component "apnea-detector\n<size:11>writes raw_nights</size>" as DET #DBEAFE
+component "ahi-triage\n<size:11>writes results</size>" as TRI #DBEAFE
+component "model-trainer (Job)\n<size:11>writes model_versions</size>" as TRN #DBEAFE
+component "alert-service\n<size:11>writes alerts</size>" as ASV #EDE9FE
+component "doctor-dashboard\n<size:11>writes decisions</size>" as DASH #EDE9FE
+component "carbon-scheduler\n<size:11>writes carbon_decisions</size>" as SCH #EDE9FE
+
+DET .down.> I_SQL : <<use>>
+TRI .down.> I_SQL : <<use>>
+TRN .down.> I_SQL : <<use>>
+ASV .down.> I_SQL : <<use>>
+DASH .down.> I_SQL : <<use>>
+SCH .down.> I_SQL : <<use>>
+@enduml

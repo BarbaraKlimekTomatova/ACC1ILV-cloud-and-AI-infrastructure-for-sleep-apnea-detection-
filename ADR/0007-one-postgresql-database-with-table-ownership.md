@@ -1,8 +1,8 @@
 # ADR 0007: One PostgreSQL database, each table owned by one service
 
-- **Status:** Accepted
-- **Date:** 09.11.2026
-- **Use cases:** UC1, UC2, UC3, UC4
+## Status
+
+Accepted
 
 ## Context
 We store patients, raw nights, results, alerts, the doctor's decisions (audit log), model versions and carbon decisions. The textbook microservice way is one database per service.

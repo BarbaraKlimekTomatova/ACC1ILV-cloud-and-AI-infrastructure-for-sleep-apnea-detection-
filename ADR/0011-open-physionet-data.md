@@ -1,8 +1,8 @@
 # ADR 0011: Open PhysioNet data instead of generated or real patient data
 
-- **Status:** Accepted
-- **Date:** 28.11.2026
-- **Use cases:** UC1, UC2, UC7
+## Status
+
+Accepted
 
 ## Context
 The model needs nights with SpO₂, airflow and breathing movement **and** scored apnea events, both for

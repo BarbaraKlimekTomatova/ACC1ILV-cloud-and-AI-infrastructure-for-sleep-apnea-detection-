@@ -1,0 +1,81 @@
+@startuml AB_component-services
+skinparam legend {
+  BackgroundColor #F7F8FA
+  BorderColor #D5D9DE
+  FontColor #333333
+  FontSize 11
+}
+skinparam dpi 200
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam ArrowColor #444444
+skinparam nodesep 70
+skinparam ranksep 70
+skinparam linetype polyline
+skinparam component {
+  BorderColor #444444
+  BackgroundColor #FFFFFF
+  StereotypeFontSize 11
+}
+skinparam interface {
+  BorderColor #444444
+  BackgroundColor #FFFFFF
+}
+title Component diagram – services and their interfaces (Kafka topics, HTTP, Kubernetes API)
+
+legend bottom left
+  |= Colour |= Meaning |
+  |<#DBEAFE> | component of Barbara |
+  |<#EDE9FE> | component of Aliénor |
+  |<#F3F4F6> | infrastructure / external component |
+  Ball (lollipop) = **provided** interface; half circle (socket) = **required** interface (ball-and-socket = assembly).
+  Kafka topics: the producer provides the topic, the consumers require it; Kafka (Strimzi) carries them
+  (deployment diagram). JSON Schemas in kafka/schemas/.
+  PostgreSQL (SQL) and /metrics have their own component diagrams, so this one stays readable:
+  the doctor-dashboard reads its data through SQL (database diagram), the doctor's browser uses its page.
+endlegend
+
+' ---------------------------------------------------------------- components
+component "device-simulator" as SIM #EDE9FE
+component "alert-check" as ACK #EDE9FE
+component "alert-service" as ASV #EDE9FE
+component "apnea-detector" as DET #DBEAFE
+component "ahi-triage" as TRI #DBEAFE
+component "doctor-dashboard" as DASH #EDE9FE
+component "carbon-scheduler" as SCH #EDE9FE
+component "model-trainer\n(Job)" as TRN #DBEAFE
+component "Ollama" as LLM <<external>> #F3F4F6
+component "Kubernetes API" as K8S <<external>> #F3F4F6
+component "Doctor's browser" as BROWSER <<external>> #F3F4F6
+
+' ---------------------------------------------------------------- interfaces
+() "raw-signals" as I_RAW
+() "alerts" as I_ALT
+() "apnea-events" as I_EVT
+() "carbon-signal" as I_CS
+() "/api/generate" as I_LLM
+() "Kubernetes API\n(patch HPA and\nDeployment, create Job)" as I_K8S
+() "dashboard\n(HTTP)" as I_UI
+
+' Lines go sideways or come from above, so no socket covers the name of an interface.
+' ---------------------------------------------------------------- provided (ball)
+SIM -right- I_RAW
+ACK -right- I_ALT
+DET -right- I_EVT
+SCH -right- I_CS
+LLM -left- I_LLM
+K8S -left- I_K8S
+DASH -left- I_UI
+
+' ---------------------------------------------------------------- required (socket)
+DET -left-( I_RAW
+ACK -down-( I_RAW
+ASV -left-( I_ALT
+TRI -left-( I_EVT
+DET -down-( I_CS
+TRN -left-( I_CS
+TRI -right-( I_LLM
+SCH -right-( I_K8S
+BROWSER -down-( I_UI
+@enduml

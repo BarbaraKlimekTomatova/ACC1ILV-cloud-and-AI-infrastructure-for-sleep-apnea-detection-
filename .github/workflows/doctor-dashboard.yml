@@ -1,0 +1,50 @@
+# doctor-dashboard CI: unit tests + the queries and the decision INSERT against a real PostgreSQL
+# with db/init/ (as DB user doctor_dashboard), then the image build
+name: doctor-dashboard
+
+on:
+  push:
+    paths:
+      - "services/doctor-dashboard/**"
+      - "tests/doctor-dashboard/**"
+      - "db/init/**"
+      - ".github/workflows/doctor-dashboard.yml"
+  pull_request:
+    paths:
+      - "services/doctor-dashboard/**"
+      - "tests/doctor-dashboard/**"
+      - "db/init/**"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: sleep_apnea
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sleep_apnea"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r services/doctor-dashboard/requirements.txt pytest==8.3.4
+      - name: Create the tables (db/init/)
+        env:
+          PGPASSWORD: postgres
+        run: for f in db/init/*.sql; do psql -h localhost -U postgres -d sleep_apnea -v ON_ERROR_STOP=1 -q -f "$f"; done
+      - name: Tests
+        env:
+          DASHBOARD_TEST_DB: postgresql://doctor_dashboard:dev_doctor_dashboard@localhost:5432/sleep_apnea
+          DASHBOARD_TEST_ADMIN_DB: postgresql://postgres:postgres@localhost:5432/sleep_apnea
+        run: pytest tests/doctor-dashboard
+      - name: Image
+        run: docker build -f services/doctor-dashboard/Dockerfile -t doctor-dashboard:ci .

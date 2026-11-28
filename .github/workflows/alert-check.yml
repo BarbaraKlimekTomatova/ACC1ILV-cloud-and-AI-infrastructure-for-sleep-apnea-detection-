@@ -1,0 +1,37 @@
+# alert-check CI (UC3: SpO2 < 80 % -> alerts, never paused (ADR 0002)): unit tests (no Kafka, database or cluster needed), then the image build. Owner: Aliénor.
+name: alert-check
+
+on:
+  push:
+    paths:
+      - "services/alert-check/**"
+      - "tests/alert-check/**"
+      - "kafka/schemas/**"
+      - ".github/workflows/alert-check.yml"
+  pull_request:
+    paths:
+      - "services/alert-check/**"
+      - "tests/alert-check/**"
+      - "kafka/schemas/**"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r services/alert-check/requirements.txt pytest==8.3.4
+      - name: Tests
+        run: pytest tests/alert-check
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -f services/alert-check/Dockerfile -t alert-checki .

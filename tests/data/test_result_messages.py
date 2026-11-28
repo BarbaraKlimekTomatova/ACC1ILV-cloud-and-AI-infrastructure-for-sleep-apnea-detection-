@@ -1,4 +1,4 @@
-"""Tests for the apnea-events and night-results builders in data/03_to_kafka_messages.py
+"""Tests for the apnea-events builder in data/03_to_kafka_messages.py
 (owner: Barbara): every message must be valid against kafka/schemas/."""
 
 import importlib.util
@@ -46,26 +46,3 @@ def test_apnea_event_rejects_bad_input():
         M.build_apnea_event_message("P01", "x", 0, "snoring", 0.5, "accurate", "low_carbon", False)
     with pytest.raises(ValueError):
         M.build_apnea_event_message("P01", "x", 0, "normal", 0.5, "medium", "low_carbon", False)
-
-
-# ---------------------------------------------------------------- night-results
-def test_night_result_with_llm_summary():
-    msg = M.build_night_result_message(
-        "P03", "ucddb013", 11.94, "mild", event_count=80, apnea_count=3, hypopnea_count=77,
-        minutes=405, model="accurate", model_version="accurate-v1", carbon_mode="low_carbon",
-        region="NO", kwh=1.5e-05, gco2=0.000525, deadline_met=True,
-        llm_summary="AHI 11.9, mild. Routine review.", llm_model="llama3.2:1b", llm_gco2=0.00012)
-    assert errors("night-results", msg) == []
-    assert msg["ahi"] == 11.9
-
-
-def test_night_result_fast_model_without_summary():
-    msg = M.build_night_result_message("P05", "ucddb025", 53.7, "severe", event_count=191,
-                                       minutes=355, model="fast", carbon_mode="high_carbon")
-    assert errors("night-results", msg) == []                      # counts and summary = null
-    assert msg["apnea_count"] is None and msg["llm_summary"] is None
-
-
-def test_night_result_rejects_unknown_severity():
-    with pytest.raises(ValueError):
-        M.build_night_result_message("P01", "x", 3.0, "light")

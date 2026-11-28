@@ -33,7 +33,9 @@ metric() {    # one metric from http://localhost:PORT/metrics (sum over its labe
 }
 
 step "model file models/model.joblib (goes into the detector image)"
-if [ ! -f models/model.joblib ]; then
+# the start model must be accurate-v0: results.model_version is a foreign key to model_versions
+# (db/init/04_model_versions.sql), so an older file (e.g. accurate-dev) is trained again
+if [ "$(python -c 'import joblib; print(joblib.load("models/model.joblib")["version"])' 2>/dev/null)" != "accurate-v0" ]; then
   python services/model-trainer/train.py --no-db --no-carbon
 fi
 ls -l models/model.joblib

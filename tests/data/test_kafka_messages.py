@@ -27,8 +27,7 @@ def one_minute(spo2=96.0):
             "thorax": np.zeros(240), "abdomen": np.zeros(240)}
 
 
-@pytest.mark.parametrize("topic", ["raw-signals", "alerts", "apnea-events",
-                                   "night-results", "carbon-signal"])
+@pytest.mark.parametrize("topic", ["raw-signals", "alerts", "apnea-events", "carbon-signal"])
 def test_examples_are_valid(topic):
     example = json.loads((ROOT / "kafka" / "examples" / f"{topic}-value.example.json").read_text(encoding="utf-8"))
     validator(topic).validate(example)

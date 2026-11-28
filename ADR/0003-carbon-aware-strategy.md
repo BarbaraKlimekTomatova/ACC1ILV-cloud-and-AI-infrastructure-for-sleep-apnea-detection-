@@ -1,8 +1,8 @@
 # ADR 0003: Carbon-aware strategy
 
-- **Status:** Accepted
-- **Date:** 09.11.2026
-- **Use cases:** UC2, UC5
+## Status
+
+Accepted
 
 ## Context
 The system must change its behaviour when the (simulated) carbon intensity changes, and we must measure the effect. Only "check the signal and try later" or "choose a green region once" is not enough. The SLOs must still hold: every night analysed before 08:00, alerts within 5 seconds.

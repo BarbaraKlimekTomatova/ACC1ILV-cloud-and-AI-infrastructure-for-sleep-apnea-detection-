@@ -1,4 +1,4 @@
-# Local development: PostgreSQL + Kafka (+ topic creation), carbon-scheduler, alert-check, alert-service
+# Local development: PostgreSQL + Kafka (+ topic creation), carbon-scheduler, alert-check, alert-service, doctor-dashboard
 # (always on), apnea-detector, ahi-triage, device-simulator (profiles: detector, triage, sim),
 # Prometheus + Grafana + Kafka exporter (profile: monitoring)
 #
@@ -51,14 +51,14 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"         # only our 5 topics, no typos creating new ones
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"         # only our 4 topics, no typos creating new ones
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:29092 > /dev/null 2>&1"]
       interval: 5s
       timeout: 10s
       retries: 30
 
-  # ---------------------------------------------------------------- create the 5 topics, then exit
+  # ---------------------------------------------------------------- create the 4 topics, then exit
   kafka-init:
     image: apache/kafka:latest
     depends_on:
@@ -76,7 +76,6 @@ services:
         $$T --bootstrap-server $$B --create --if-not-exists --topic raw-signals   --partitions 3 --replication-factor 1 --config retention.ms=604800000
         $$T --bootstrap-server $$B --create --if-not-exists --topic alerts        --partitions 1 --replication-factor 1 --config retention.ms=604800000
         $$T --bootstrap-server $$B --create --if-not-exists --topic apnea-events  --partitions 1 --replication-factor 1 --config retention.ms=604800000
-        $$T --bootstrap-server $$B --create --if-not-exists --topic night-results --partitions 1 --replication-factor 1 --config retention.ms=604800000
         $$T --bootstrap-server $$B --create --if-not-exists --topic carbon-signal --partitions 1 --replication-factor 1 --config retention.ms=604800000
         echo "Topics:"
         $$T --bootstrap-server $$B --list
@@ -103,7 +102,7 @@ services:
     ports: ["8000:8000"]                                 # Prometheus /metrics
 
   # ---------------------------------------------------------------- ahi-triage (optional)
-  # reads apnea-events, writes results, sends night-results. Start with:
+  # reads apnea-events, writes results (the dashboard reads them there). Start with:
   #   docker compose --profile triage up --build ahi-triage
   ahi-triage:
     profiles: ["triage"]
@@ -182,6 +181,19 @@ services:
       DATABASE_URL: postgresql://alert_service:dev_alert_service@postgres:5432/sleep_apnea
       FK_WAIT_S: "60"
     ports: ["8003:8003"]                                 # Prometheus /metrics
+
+  # ---------------------------------------------------------------- doctor-dashboard (UC4)
+  # Streamlit page on PostgreSQL (DB user doctor_dashboard, writes only decisions): http://localhost:8501
+  doctor-dashboard:
+    build:
+      context: .
+      dockerfile: services/doctor-dashboard/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://doctor_dashboard:dev_doctor_dashboard@postgres:5432/sleep_apnea
+    ports: ["8501:8501"]
 
   # ---------------------------------------------------------------- device-simulator (optional)
   # the image makes the demo nights from data/clean/ itself (services/device-simulator/Dockerfile).

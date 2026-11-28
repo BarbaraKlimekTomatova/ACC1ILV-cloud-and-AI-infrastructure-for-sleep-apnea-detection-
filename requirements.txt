@@ -1,5 +1,5 @@
 # sleep-apnea-detection – Python dependencies (all services)
-# Flow: device-simulator -> raw-signals -> apnea-detector -> apnea-events -> ahi-triage -> night-results -> doctor-dashboard
+# Flow: device-simulator -> raw-signals -> apnea-detector -> apnea-events -> ahi-triage -> results (PostgreSQL) -> doctor-dashboard
 #
 # Python 3.12-3.14 (3.11: numpy 2.5 needs 3.12+, 3.15: no confluent-kafka wheel yet).
 # Setup (Windows PowerShell):

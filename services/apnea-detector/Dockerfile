@@ -1,7 +1,8 @@
-# apnea-detector (UC2, UC3 alert check, UC5). Build from the REPO ROOT:
+# apnea-detector (UC2, UC5). Build from the REPO ROOT:
 #   docker build -f services/apnea-detector/Dockerfile -t apnea-detector .
 # kind: build with the tag apnea-detector:dev, then  kind load docker-image apnea-detector:dev --name apnea  (k8s/README.md)
-# models/model.joblib must exist first (the fast model is a rule, services/common/fast_model.py):
+# models/model.joblib must exist first: it is the start model, later approved models come from
+# model_versions (the fast model is a rule, services/common/fast_model.py):
 #   python services/model-trainer/train.py --no-db
 # Python 3.12 (3.12-3.14 work, see requirements.txt)
 FROM python:3.12-slim

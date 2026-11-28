@@ -7,17 +7,17 @@ counts the events of each night and, at the last minute (is_last):
   * AHI = minutes with an event / hours of recording
   * severity: < 5 normal, 5-15 mild, 15-30 moderate, >= 30 severe
   * deadline_met = finished before 08:00 (Europe/Vienna)
-  * saves one row in the table results and sends night-results
+  * saves one row in the table results (the doctor-dashboard reads it from there, UC4)
 
 The file has two halves:
-  1. the logic (counting, AHI, severity, deadline, messages): no Kafka, no database,
+  1. the logic (counting, AHI, severity, deadline, result row): no Kafka, no database,
      so the tests run without them
   2. Kafka, PostgreSQL (results), Prometheus metrics and the start
 
 Restart during a night (UC2 A3): the counts are kept in memory, so a Kafka offset is
 stored only when every night that started at or before it is saved in results. After a
 restart the unfinished nights are read again from Kafka; a night that is already in
-results is not saved or sent twice.
+results is not saved twice.
 
 LLM summary (UC2 step 8, ADR 0009): two sentences for the doctor from a small LOCAL model
 (Ollama, like course exercise 7), so no patient data leaves our system. The prompt has only
@@ -108,7 +108,7 @@ class Night:
             self.last = msg
 
     def result(self, finished):
-        """-> night-results message (the results row has the same values)."""
+        """-> the result of the night: the values of one results row (+ counts for the log)."""
         last = self.last
         minutes = max(self.events) + 1                       # the recording, missing minutes included
         apnea = sum(e == "apnea" for e in self.events.values())
@@ -164,7 +164,7 @@ class Offsets:
 
 
 class Triage:
-    """All nights in progress. handle() -> night-results message when a night is complete."""
+    """All nights in progress. handle() -> the result of a night when it is complete."""
 
     def __init__(self, clock=None, already_saved=None):
         self.clock = clock or Clock()
@@ -286,11 +286,10 @@ class Results:
 
 
 def loop(db):
-    from confluent_kafka import Consumer, Producer, TopicPartition
+    from confluent_kafka import Consumer, TopicPartition
     c = Consumer({"bootstrap.servers": KAFKA, "group.id": "ahi-triage",
                   "auto.offset.reset": "earliest",
                   "enable.auto.offset.store": False})       # we store the safe offset ourselves
-    producer = Producer({"bootstrap.servers": KAFKA, "enable.idempotence": True})
     triage = Triage(Clock(DEMO_TIME), db.exists if db else None)
     offsets = Offsets()
     c.subscribe(["apnea-events"])
@@ -322,9 +321,6 @@ def loop(db):
                         LLM_GCO2.inc(result["llm_gco2"])
                 if db:
                     db.save(result)                    # a DB error stops the pod; Kafka keeps the night
-                producer.produce("night-results", key=result["patient_id"],
-                                 value=json.dumps(result).encode())
-                producer.flush(5)
                 NIGHTS.labels(result["severity"]).inc()
                 AHI.observe(result["ahi"])
                 if not result["deadline_met"]:
@@ -337,7 +333,6 @@ def loop(db):
         safe = offsets.safe(p)
         if safe is not None:
             c.store_offsets(offsets=[TopicPartition(msg.topic(), p, safe)])
-    producer.flush(10)
     c.close()
 
 

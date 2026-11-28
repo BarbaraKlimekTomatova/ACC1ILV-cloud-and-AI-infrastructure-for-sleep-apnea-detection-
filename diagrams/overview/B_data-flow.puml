@@ -1,0 +1,99 @@
+@startuml data-flow
+!pragma layout elk
+skinparam legend {
+  BackgroundColor #F7F8FA
+  BorderColor #D5D9DE
+  FontColor #333333
+  FontSize 11
+}
+' Architecture overview – NOT a UML diagram: plain boxes in three separate flows.
+' The UML views are the component diagram (../components/) and the sequence diagrams (../sequences/).
+skinparam dpi 200
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam linetype ortho
+skinparam nodesep 60
+skinparam ranksep 150
+skinparam ArrowColor #444444
+skinparam rectangle {
+  BorderColor #444444
+  RoundCorner 8
+}
+left to right direction
+title Architecture overview (not UML) – three flows: one night, carbon control, model lifecycle
+
+legend bottom left
+  |= Box |= Meaning |
+  |<#DBEAFE> | service of Barbara |
+  |<#EDE9FE> | service of Aliénor |
+  |<#FEF3C7> | Kafka topic |
+  |<#F3F4F6> | PostgreSQL table (only its owner writes it, ADR 0007) |
+  |<#FFFFFF> | outside our services (data source, LLM, Kubernetes API) |
+  Solid arrow = data (Kafka message, SQL write or read, HTTP call).
+  Dashed arrow = control (carbon mode, Kubernetes patch, start of a Job, new model).
+  Not UML: it only shows where the data goes. Interfaces: component diagram; order: sequence diagrams.
+endlegend
+
+rectangle "1 · Data flow of one night (UC1–UC4)" as F1 #FAFAFA {
+  rectangle "device-simulator\n(home device)" as SIM #EDE9FE
+  rectangle "raw-signals" as RAW #FEF3C7
+  rectangle "apnea-detector\n(1–3 pods)" as DET #DBEAFE
+  rectangle "apnea-events" as EVT #FEF3C7
+  rectangle "ahi-triage" as TRI #DBEAFE
+  rectangle "Ollama\n(local LLM)" as LLM #FFFFFF
+  rectangle "alert-check\n(never paused)" as ACK #EDE9FE
+  rectangle "alerts" as ALT #FEF3C7
+  rectangle "alert-service" as ASV #EDE9FE
+  rectangle "raw_nights" as T_RAW #F3F4F6
+  rectangle "results" as T_RES #F3F4F6
+  rectangle "alerts" as T_ALT #F3F4F6
+  rectangle "doctor-dashboard" as DASH #DBEAFE
+  rectangle "decisions" as T_DEC #F3F4F6
+}
+
+rectangle "2 · Carbon control (UC5)" as F2 #FAFAFA {
+  rectangle "carbon intensity\nAT / NO / PL (simulated)" as CIS #FFFFFF
+  rectangle "carbon-scheduler" as SCH #EDE9FE
+  rectangle "carbon-signal" as CS #FEF3C7
+  rectangle "carbon_decisions\n(decision log)" as T_CD #F3F4F6
+  rectangle "Kubernetes API" as K8S #FFFFFF
+}
+
+rectangle "3 · Model lifecycle (UC7)" as F3 #FAFAFA {
+  rectangle "model-trainer Job\n(train + F1 gate)" as TRN #DBEAFE
+  rectangle "model_versions" as T_MV #F3F4F6
+}
+
+' 1 · one night
+SIM --> RAW : 1 msg / minute
+RAW --> DET : minute
+DET --> T_RAW : raw minute
+DET --> EVT : event per minute
+EVT --> TRI : event
+TRI --> LLM : summary (HTTP)
+TRI --> T_RES : AHI, severity, CO2
+RAW --> ACK : minute
+ACK --> ALT : SpO2 < 80 %
+ALT --> ASV : alert
+ASV --> T_ALT : alert
+T_RES --> DASH : read
+T_RAW --> DASH : read
+T_ALT --> DASH : read
+DASH --> T_DEC : approve / correct
+
+' 2 · carbon control
+CIS --> SCH : gCO2/kWh
+SCH --> CS : mode, region
+SCH --> T_CD : decision + reason
+SCH ..> K8S : max pods, region,\nstart training
+CS ..> DET : accurate / fast / pause
+
+' 3 · model lifecycle
+K8S ..> TRN : start Job
+TRN --> T_MV : new version, F1, CO2, model
+T_MV ..> DET : newest approved model
+
+' layout only
+F2 -[hidden]down- F1
+@enduml

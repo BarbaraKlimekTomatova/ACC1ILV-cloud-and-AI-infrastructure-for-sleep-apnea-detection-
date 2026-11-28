@@ -159,7 +159,7 @@ def next_version(conn, model="accurate"):
 
 
 def version_row(version, train_nights, triggered_by, metrics, kwh, gco2, region, artifact_path,
-                doctor_corrections_used=0, model="accurate"):
+                doctor_corrections_used=0, model="accurate", artifact=None):
     """One model_versions row (db/init/04_model_versions.sql)."""
     return {
         "version": version,
@@ -176,6 +176,7 @@ def version_row(version, train_nights, triggered_by, metrics, kwh, gco2, region,
         "region": region,
         "status": "pending",
         "artifact_path": artifact_path,
+        "artifact": artifact,           # the .joblib bytes: the detector loads them once approved
     }
 
 
@@ -206,7 +207,7 @@ def parse_args(argv=None):
     p.add_argument("--wait-low-carbon", action="store_true",
                    default=os.environ.get("WAIT_LOW_CARBON") == "1",
                    help="wait for low_carbon on the carbon-signal topic first (UC7 step 2)")
-    p.add_argument("--max-wait-s", type=float, default=float(os.environ.get("MAX_WAIT_S", 6 * 3600)),
+    p.add_argument("--max-wait-s", type=float, default=float(os.environ.get("MAX_WAIT_S", 600)),
                    help="give up after this many seconds without low_carbon (UC7 A2)")
     return p.parse_args(argv)
 
@@ -233,7 +234,8 @@ def main(argv=None):
     if not a.no_db:
         import psycopg
         conn = psycopg.connect(a.db_url)
-    version = a.version or (next_version(conn, a.model) if conn else f"{a.model}-dev")
+    # without a database: the start model of the detector image = accurate-v0 (a row in 04_model_versions.sql)
+    version = a.version or (next_version(conn, a.model) if conn else f"{a.model}-v0")
 
     t0 = time.time()
     with Carbon(a.region, enabled=not a.no_carbon) as co2:
@@ -264,7 +266,7 @@ def main(argv=None):
     artifact = out.resolve()
     artifact = artifact.relative_to(ROOT) if artifact.is_relative_to(ROOT) else artifact
     row = version_row(version, len(train), a.triggered_by, metrics, co2.kwh, co2.gco2,
-                      a.region, str(artifact), model=a.model)
+                      a.region, str(artifact), model=a.model, artifact=out.read_bytes())
     if conn:
         insert_version(conn, row)
         conn.close()

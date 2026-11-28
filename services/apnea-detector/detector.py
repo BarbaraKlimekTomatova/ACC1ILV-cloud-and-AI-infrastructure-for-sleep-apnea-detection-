@@ -1,26 +1,30 @@
-"""apnea-detector (UC2, UC3 alert check, UC5). Owner: Barbara.
+"""apnea-detector (UC2, UC5). Owner: Barbara.
 
     python services/apnea-detector/detector.py
 
-Three loops (threads) in one process:
-  alerts    group apnea-alerts, NEVER paused (ADR 0002):
-            raw-signals -> raw_nights row + alert if SpO2 < 80 % -> alerts, then saves the minute
+Four loops (threads) in one process:
+  store     group apnea-raw-store, NEVER paused (ADR 0002):
+            raw-signals -> raw_nights (row at the first minute, then every minute)
+  model     every MODEL_CHECK_S: newest approved accurate model in model_versions (UC7 -> UC2)
   carbon    reads carbon-signal, keeps the newest mode (ADR 0003)
   analysis  group apnea-detector, paused in high_carbon while 08:00 is far:
             raw-signals -> NightFeatures + model -> apnea-events
 
 The file has two halves:
-  1. the logic (alert check, carbon rule, demo clock, models, analysis): no Kafka, no database,
+  1. the logic (carbon rule, demo clock, models, analysis): no Kafka, no database,
      so the tests run without them
   2. Kafka, PostgreSQL (raw_nights), Prometheus metrics and the start
+
+Urgent alerts (UC3) are NOT done here: only the alert-check service sends to `alerts`
+(ADR 0002). alert-service waits for the raw_nights row that the store loop creates.
 
 Kafka offsets are stored only after a message was handled (at least once).
 Settings: environment variables, see README.md.
 """
 
+import io
 import json
 import logging
-import math
 import os
 import signal
 import sys
@@ -45,15 +49,14 @@ env = os.environ.get
 KAFKA = env("KAFKA_BOOTSTRAP", "localhost:9092")                     # kafka:29092 inside Docker
 DATABASE_URL = env("DATABASE_URL", "postgresql://apnea_detector:dev_apnea_detector@localhost:5432/sleep_apnea")
 USE_DB = env("USE_DB", "1") == "1"
-MODEL_PATH = env("MODEL_PATH", str(ROOT / "models" / "model.joblib"))
+MODEL_PATH = env("MODEL_PATH", str(ROOT / "models" / "model.joblib"))   # fallback, built into the image
+MODEL_CHECK_S = float(env("MODEL_CHECK_S", "300"))                   # 0 = never look in model_versions
 SCHEMA_DIR = Path(env("SCHEMA_DIR", str(ROOT / "kafka" / "schemas")))
 DEFAULT_CARBON = {"mode": env("DEFAULT_CARBON_MODE", "low_carbon"),
                   "carbon_intensity": float(env("DEFAULT_CARBON_INTENSITY", "300")),
                   "region": None}
 REGION = env("REGION") or None                                       # region of the node (AT / NO / PL)
 DEMO_TIME = env("DEMO_TIME") or None                                 # e.g. 06:30, empty = real time
-ALERT_THRESHOLD = float(env("ALERT_THRESHOLD", "80"))
-MIN_VALID_SPO2 = float(env("MIN_VALID_SPO2", "50"))                  # lower = sensor artefact
 DEADLINE = env("DEADLINE", "08:00")
 DEADLINE_MARGIN_MIN = int(env("DEADLINE_MARGIN_MIN", "120"))
 NIGHT_START = env("NIGHT_START", "20:00")                             # nights start after this time
@@ -87,23 +90,6 @@ class Clock:
 
     def now(self):
         return datetime.now(TZ) + self.offset
-
-
-# ---------------------------------------------------------------- alert check (UC3)
-def spo2_min(values):
-    """Lowest real SpO2 of the minute; null = drop-out, < 50 % = artefact. None if nothing valid."""
-    ok = [v for v in values if v is not None and not math.isnan(v) and MIN_VALID_SPO2 <= v <= 100]
-    return min(ok) if ok else None
-
-
-def alert_for(raw):
-    """raw-signals message -> alerts message, or None if SpO2 stayed >= 80 %."""
-    low = spo2_min(raw["spo2"])
-    if low is None or low >= ALERT_THRESHOLD:
-        return None
-    return {"patient_id": raw["patient_id"], "night_id": raw["night_id"],
-            "minute": int(raw["minute"]), "spo2_min": round(float(low), 1),
-            "threshold": ALERT_THRESHOLD, "detected_at": datetime.now(timezone.utc).isoformat()}
 
 
 # ---------------------------------------------------------------- carbon rule (UC5)
@@ -142,6 +128,11 @@ class Model:
     @classmethod
     def load(cls, path, kind):
         return cls(joblib.load(path), kind)
+
+    @classmethod
+    def from_bytes(cls, data, kind):
+        """model_versions.artifact (the .joblib file written by model-trainer)."""
+        return cls(joblib.load(io.BytesIO(bytes(data))), kind)
 
     def predict(self, row):
         """features of one minute -> (event, probability of that event).
@@ -232,8 +223,8 @@ def encode(message):
 MINUTES = Counter("detector_minutes_total", "analysed minutes", ["model", "event"])
 PAUSED = Gauge("detector_paused", "1 while the analysis waits for low carbon")
 CARBON = Gauge("detector_carbon_intensity", "gCO2/kWh of the newest carbon-signal")
-ALERTS = Counter("detector_alerts_total", "alerts sent")
 GCO2 = Counter("detector_gco2_total", "gCO2 of the analysis (estimate)")
+MODEL_SWAPS = Counter("detector_model_swaps_total", "new approved models taken from model_versions")
 CONFIDENCE = Histogram("detector_confidence", "probability of the predicted event per minute (UC6 A1)",
                        ["model"], buckets=(0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1.0))
 
@@ -247,9 +238,9 @@ RAW_SCHEMA = Draft202012Validator(json.loads((SCHEMA_DIR / "raw-signals-value.sc
 class RawNights:
     """Table raw_nights (db/init/02_raw_nights.sql), written only by the apnea-detector.
 
-    Written by the alert loop, which is never paused:
-      * the row is created at the FIRST minute, before any alert of the night,
-        because alerts.night_id points to raw_nights,
+    Written by the store loop, which is never paused:
+      * the row is created at the FIRST minute, as early as possible,
+        because alerts.night_id points to raw_nights (alert-service waits for it),
       * then every minute is added, so the night is complete even while the
         analysis waits for low carbon.
     """
@@ -319,9 +310,10 @@ def read_raw(msg):
         return None
 
 
-# ---------------------------------------------------------------- alerts loop (UC3)
-def alert_loop(producer, db):
-    c = consumer("apnea-alerts")
+# ---------------------------------------------------------------- store loop (raw_nights)
+def store_loop(db):
+    """Saves every minute in raw_nights, also while the analysis is paused."""
+    c = consumer("apnea-raw-store")
     c.subscribe(["raw-signals"])
     while not stop.is_set():
         msg = c.poll(1.0)
@@ -329,30 +321,18 @@ def alert_loop(producer, db):
             continue
         raw = read_raw(msg)
         if raw:
-            handle_alert_minute(raw, producer, db)
+            store_minute(raw, db)
         c.store_offsets(msg)
     c.close()
 
 
-def handle_alert_minute(raw, producer, db):
-    """1. raw_nights row (FK of alerts)  2. alert right away  3. save the minute.
-    If the database is down, the alert still goes out."""
-    if db:
-        try:
-            db.ensure_night(raw["night_id"], raw["patient_id"], raw["source"])
-        except Exception:  # noqa: BLE001
-            log.exception("raw_nights row for %s", raw["night_id"])
-    alert = alert_for(raw)
-    if alert:
-        producer.produce("alerts", key=raw["patient_id"], value=encode(alert))
-        producer.flush(5)
-        ALERTS.inc()
-        log.info("ALERT %s minute %s SpO2 %s", raw["night_id"], raw["minute"], alert["spo2_min"])
-    if db:
-        try:
-            db.append_minute(raw)
-        except Exception:  # noqa: BLE001
-            log.exception("saving minute %s of %s", raw["minute"], raw["night_id"])
+def store_minute(raw, db):
+    """1. raw_nights row at the first minute (FK of alerts)  2. add the minute."""
+    try:
+        db.ensure_night(raw["night_id"], raw["patient_id"], raw["source"])
+        db.append_minute(raw)
+    except Exception:  # noqa: BLE001  a database error must not stop the loop
+        log.exception("saving minute %s of %s", raw["minute"], raw["night_id"])
 
 
 # ---------------------------------------------------------------- carbon-signal loop (UC5)
@@ -430,6 +410,46 @@ def analysis_loop(producer, analyzer, clock):
     c.close()
 
 
+# ---------------------------------------------------------------- model loop (UC7 -> UC2)
+NEWEST_APPROVED_SQL = ("SELECT version, artifact FROM model_versions "
+                       "WHERE model = 'accurate' AND status = 'approved' AND artifact IS NOT NULL "
+                       "ORDER BY trained_at DESC LIMIT 1")
+
+
+def newest_approved(conn, known):
+    """Newest approved accurate Model from model_versions, or None if there is none or it is `known`."""
+    row = conn.execute(NEWEST_APPROVED_SQL).fetchone()
+    if row is None or row[0] == known:
+        return None
+    return Model.from_bytes(row[1], ACCURATE)
+
+
+def swap_model(analyzer, conn):
+    """Use the newest approved model for the next minutes. A bad model or a DB error keeps the old one."""
+    try:
+        new = newest_approved(conn, analyzer.models[ACCURATE].version)
+    except Exception:  # noqa: BLE001
+        log.exception("model_versions check failed, keeping %s", analyzer.models[ACCURATE].version)
+        return False
+    if new is None:
+        return False
+    log.info("new approved model %s (was %s)", new.version, analyzer.models[ACCURATE].version)
+    analyzer.models[ACCURATE] = new
+    MODEL_SWAPS.inc()
+    return True
+
+
+def model_loop(analyzer, url):
+    import psycopg
+    while not stop.is_set():
+        try:
+            with psycopg.connect(url, autocommit=True) as conn:
+                swap_model(analyzer, conn)
+        except Exception:  # noqa: BLE001  database down: try again later
+            log.exception("model_versions not reachable")
+        stop.wait(MODEL_CHECK_S)
+
+
 # ---------------------------------------------------------------- start
 def main():
     from confluent_kafka import Producer
@@ -456,9 +476,11 @@ def main():
                 stop.set()
         return threading.Thread(target=wrapper, name=target.__name__)
 
-    threads = [run(alert_loop, producer, RawNights(DATABASE_URL) if USE_DB else None),
-               run(carbon_loop),
-               run(analysis_loop, producer, analyzer, clock)]
+    threads = [run(carbon_loop), run(analysis_loop, producer, analyzer, clock)]
+    if USE_DB:
+        threads.append(run(store_loop, RawNights(DATABASE_URL)))
+    if USE_DB and MODEL_CHECK_S > 0:
+        threads.append(run(model_loop, analyzer, DATABASE_URL))
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda *_: stop.set())
     for t in threads:

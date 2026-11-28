@@ -19,7 +19,7 @@ macOS: `brew install kind kubectl`.
 python3.12 -m venv .venv312
 source .venv312/bin/activate
 pip install -r requirements.txt
-python services/model-trainer/train.py --no-db     # -> models/model.joblib (not in git, ~1 min)
+python services/model-trainer/train.py --no-db     # -> models/model.joblib = start model accurate-v0 (not in git, ~1 min)
 ```
 
 In VS Code pick the interpreter `.venv312/bin/python` (Cmd+Shift+P → "Python: Select Interpreter").
@@ -28,7 +28,7 @@ In VS Code pick the interpreter `.venv312/bin/python` (Cmd+Shift+P → "Python: 
 
 ```
 kind create cluster --config k8s/kind/cluster.yaml   # cluster "apnea": control plane + 3 nodes AT / NO / PL
-bash k8s/base/install.sh                             # Strimzi Kafka + 5 topics, PostgreSQL with db/init/ (~3-5 min)
+bash k8s/base/install.sh                             # Strimzi Kafka + 4 topics, PostgreSQL with db/init/ (~3-5 min)
 USE_LLM=0 bash k8s/apps.sh                           # images, metrics-server, all services, model-trainer
 bash k8s/e2e.sh                                      # 5 demo nights -> results (~2 min), fails if a step is missing
 bash k8s/monitoring/install.sh                       # Prometheus, Grafana, Kafka exporter

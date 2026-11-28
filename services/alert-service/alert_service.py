@@ -8,8 +8,8 @@ alert into the `alerts` table (db/init/05_alerts.sql) as the database user `aler
 
   * detected_at = when alert-check saw the drop, stored_at = now() in the database,
     so  stored_at - detected_at  is the alert latency (SLO < 5 s, also in /metrics).
-  * Kafka can deliver a message twice (and the detector's own alert loop can send the same
-    alert): a second alert for the same night and minute is skipped, not stored twice.
+  * Kafka can deliver a message twice: a second alert for the same night and minute is
+    skipped, not stored twice.
   * Grouped alerts: at most one alert per night (= per patient) in GROUP_MINUTES (10) minutes
     of the night. A long desaturation sends an alert every minute; the doctor should get ONE
     alert for it, not ten. The night minute is used, not the wall clock, so burst mode and

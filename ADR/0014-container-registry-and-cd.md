@@ -1,8 +1,8 @@
 # ADR 0014: Container registry and continuous deployment
 
-- **Status:** Accepted
-- **Date:** 28.11.2026
-- **Use cases:** all (deployment); UC7 (F1 gate)
+## Status
+
+Accepted
 
 ## Context
 Locally the images are built and loaded into kind (`<service>:dev`). For GKE the cluster must pull the

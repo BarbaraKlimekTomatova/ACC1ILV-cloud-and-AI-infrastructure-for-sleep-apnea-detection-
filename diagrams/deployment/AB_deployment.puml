@@ -1,0 +1,101 @@
+@startuml AB_deployment
+!pragma layout elk
+skinparam legend {
+  BackgroundColor #F7F8FA
+  BorderColor #D5D9DE
+  FontColor #333333
+  FontSize 11
+}
+skinparam dpi 200
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor #444444
+skinparam nodesep 30
+skinparam ranksep 60
+skinparam node {
+  BorderColor #444444
+  BackgroundColor #FFFFFF
+  StereotypeFontSize 10
+}
+skinparam artifact {
+  BorderColor #444444
+  BackgroundColor #F3F4F6
+  StereotypeFontSize 10
+}
+title Deployment diagram – Kubernetes (kind on the laptop), regions AT / NO / PL, CI/CD
+
+legend bottom left
+  UML deployment notation: 3D box = **node** (<<device>> = hardware, <<executionEnvironment>> = software that runs
+  other software), box with a folded corner = **artifact** deployed on a node (container image, Kubernetes manifest),
+  line between nodes = **communication path** with its protocol (control-plane – workers: kubelet). Pods that Kubernetes may place on any worker
+  are drawn in one execution environment (they really run on the same 3 workers); only the apnea-detector is
+  bound to a region (ADR 0004). <<deployment spec>> = the Kubernetes manifests that say how the artifacts are deployed.
+  On GKE the three workers become three node pools with the same labels (doc/gcp-architecture.md).
+endlegend
+
+node "GitHub" <<cloud>> as GH {
+  node "GitHub Actions" <<executionEnvironment>> as GHA {
+    artifact "CI workflows\n(tests per service, k8s-e2e on kind)" <<file>> as CI
+    artifact "cd.yml\n(train + F1 gate, 8 images, deploy)" <<file>> as CD
+  }
+  node "ghcr.io" <<container registry>> as REG {
+    artifact "apnea-<service>:sha-<commit>\n(8 images)" <<image>> as IMG
+  }
+}
+
+node "Developer laptop" <<device>> as LAPTOP {
+  node "Ollama" <<executionEnvironment>> as OLL {
+    artifact "llama3.2:1b" <<model>> as LLM
+  }
+  node "kind cluster apnea (in Docker)" <<executionEnvironment>> as KIND {
+    node "control-plane" <<node>> as CP {
+      node "Kubernetes API server" <<executionEnvironment>> as API
+    }
+    node "worker  region=AT" <<node>> as AT {
+      artifact "apnea-detector\n(if AT is the cleanest)" <<pod>> as DET_AT
+    }
+    node "worker2  region=NO" <<node>> as NO {
+      artifact "apnea-detector 1–3 pods\n(HPA, max 1 in high_carbon)" <<pod>> as DET_NO
+    }
+    node "worker3  region=PL" <<node>> as PL {
+      artifact "apnea-detector\n(if PL is the cleanest)" <<pod>> as DET_PL
+    }
+    node "namespace default\n(pods on any of the 3 workers)" <<executionEnvironment>> as ANY {
+      artifact "Kafka (Strimzi, 1 broker, PVC)\n4 topics, 7 days" <<StatefulSet>> as KAFKA
+      artifact "PostgreSQL 16 (PVC 1 Gi)" <<StatefulSet>> as PG
+      artifact "carbon-scheduler\n(Role: patch HPA + nodeAffinity,\ncreate training Job via API server)" <<Deployment>> as SCH
+      artifact "alert-check, alert-service" <<Deployment>> as ALERT
+      artifact "ahi-triage" <<Deployment>> as TRI
+      artifact "doctor-dashboard :8501" <<Deployment>> as DASH
+      artifact "model-trainer\n(suspended CronJob → Job)" <<CronJob>> as TRN
+      artifact "device-simulator" <<Job>> as SIM
+      artifact "Prometheus, Grafana,\nKafka exporter" <<Deployment>> as MON
+    }
+    artifact "k8s/*.yaml, k8s/base/, k8s/monitoring/\n(Deployments, HPA, CronJob, RBAC, KafkaTopics)" <<deployment spec>> as SPEC
+  }
+}
+
+node "Doctor's browser" <<device>> as DOC
+node "Team's browser" <<device>> as TEAM
+
+' ---------------------------------------------------------------- communication paths (between nodes)
+DOC -- ANY : <<HTTP>> 8501\n(doctor-dashboard)
+TEAM -- ANY : <<HTTP>> 3000\n(Grafana)
+GHA -- REG : <<HTTPS>>\ndocker push
+GHA -- KIND : <<HTTPS>> kubectl\n(secret KUBE_CONFIG)
+REG -- KIND : <<HTTPS>>\nimage pull (GKE)
+SPEC ..> CP : <<deploy>>\n(kubectl apply)
+CP -- AT : kubelet
+CP -- NO : kubelet
+CP -- PL : kubelet
+NO -- ANY : <<TCP>> Kafka 9092,\nPostgreSQL 5432
+ANY -- OLL : <<HTTP>> 11434\n(host.docker.internal)
+' layout only: the 9 artifacts of the namespace in a 3 x 3 grid
+KAFKA -[hidden]down- ALERT
+ALERT -[hidden]down- TRN
+PG -[hidden]down- TRI
+TRI -[hidden]down- SIM
+SCH -[hidden]down- DASH
+DASH -[hidden]down- MON
+@enduml

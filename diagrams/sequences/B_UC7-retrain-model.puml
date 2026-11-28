@@ -1,4 +1,10 @@
 @startuml B_UC7-retrain-model
+skinparam legend {
+  BackgroundColor #F7F8FA
+  BorderColor #D5D9DE
+  FontColor #333333
+  FontSize 11
+}
 skinparam dpi 200
 skinparam shadowing false
 skinparam defaultFontName Arial
@@ -33,6 +39,7 @@ participant "carbon-scheduler\n(UC5)" as SCH
 actor "Operator / Team" as OP
 participant "Kubernetes API" as K8S
 participant "model-trainer\n(Job: train.py)" as TR
+queue "carbon-signal" as CS
 participant "F1 gate\n(gate.py, same Job)" as GATE
 database "PostgreSQL" as DB
 participant "apnea-detector\n(model loop)" as DET
@@ -46,6 +53,9 @@ activate K8S
 K8S -> TR : start the Job
 deactivate K8S
 activate TR
+
+CS ->> TR : newest carbon-signal (mode, region)
+TR -> TR : low_carbon? train in that region\n(not within 10 min: stop, A2)
 
 TR -> DB : SELECT versions in model_versions
 activate DB

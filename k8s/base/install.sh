@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# K8s base: Strimzi + Kafka + the 5 topics, PostgreSQL with db/init/, node labels region.
+# K8s base: Strimzi + Kafka + the 4 topics, PostgreSQL with db/init/, node labels region.
 # Run from anywhere (Linux, macOS, Git Bash on Windows), with kubectl pointing at the cluster:
 #
 #   kind create cluster --config k8s/kind/cluster.yaml

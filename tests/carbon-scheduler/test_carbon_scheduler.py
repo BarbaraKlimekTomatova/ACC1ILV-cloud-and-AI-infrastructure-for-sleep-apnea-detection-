@@ -1,7 +1,7 @@
 """Tests of carbon-scheduler (services/carbon-scheduler/carbon_scheduler.py), no Kafka or database."""
 
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -211,3 +211,58 @@ def test_loop_moves_and_logs_scale():
     assert [a for a, _ in db.rows] == ["resume", "scale"]
     assert all(v is not None for _, v in db.rows)                # scale row gets the intensity too
     assert [region_of(b) for b in kube.deployments] == [["NO"]]
+
+
+# ---------------------------------------------------------------- training in a low-carbon window (ADR 0005)
+UTC_NOW = datetime(2026, 11, 29, 3, 0, tzinfo=timezone.utc)
+
+
+def test_training_due_only_in_low_carbon_after_a_week():
+    week_ago = UTC_NOW - timedelta(days=7)
+    assert C.training_due(C.LOW, week_ago, None, UTC_NOW, every_days=7)
+    assert C.training_due(C.LOW, None, None, UTC_NOW, every_days=7)                # no model yet
+    assert not C.training_due(C.HIGH, week_ago, None, UTC_NOW, every_days=7)       # dirty electricity
+    assert not C.training_due(C.LOW, UTC_NOW - timedelta(days=2), None, UTC_NOW, every_days=7)
+    assert not C.training_due(C.LOW, week_ago, UTC_NOW - timedelta(hours=1), UTC_NOW,
+                              every_days=7, retry_h=6)                             # just started one
+    assert not C.training_due(C.LOW, None, None, UTC_NOW, every_days=0)            # switched off
+
+
+def test_trainer_job_is_made_from_the_cronjob():
+    spec = {"template": {"spec": {"containers": [{"name": "model-trainer"}]}}}
+    job = C.trainer_job("model-trainer", "uid-1", spec, UTC_NOW)
+    assert job["kind"] == "Job" and job["spec"] == spec
+    assert job["metadata"]["name"] == "model-trainer-carbon-20261129-030000"
+    assert job["metadata"]["ownerReferences"][0] == {"apiVersion": "batch/v1", "kind": "CronJob",
+                                                     "name": "model-trainer", "uid": "uid-1", "controller": True}
+    assert job["metadata"]["labels"]["app"] == "model-trainer"
+
+
+class TrainKube:
+    def __init__(self, fail=False):
+        self.started, self.fail = [], fail
+
+    def start_training(self, now):
+        if self.fail:
+            raise RuntimeError("API server not reachable")
+        self.started.append(now)
+        return f"job-{len(self.started)}"
+
+
+def test_maybe_train_starts_one_job_in_low_carbon():
+    s, kube, state = C.Scheduler(threshold=300), TrainKube(), {}
+    s.step({"AT": 380.0, "NO": 30.0}, NIGHT)                                # NO, low_carbon
+    old = lambda: UTC_NOW - timedelta(days=8)                               # noqa: E731
+    assert C.maybe_train(s, kube, old, state, UTC_NOW) == "job-1"
+    later = UTC_NOW + timedelta(seconds=C.TRAIN_CHECK_S + 1)
+    assert C.maybe_train(s, kube, old, state, later) is None and len(kube.started) == 1   # not twice
+
+
+def test_maybe_train_waits_in_high_carbon_and_after_an_error():
+    s = C.Scheduler(threshold=300, force_mode=C.HIGH)
+    s.step({"AT": 380.0, "PL": 700.0}, NIGHT)
+    assert C.maybe_train(s, TrainKube(), lambda: None, {}, UTC_NOW) is None
+    s2, state = C.Scheduler(threshold=300), {}
+    s2.step({"AT": 380.0, "NO": 30.0}, NIGHT)
+    assert C.maybe_train(s2, TrainKube(fail=True), lambda: None, state, UTC_NOW) is None
+    assert "started" not in state                                           # tried again next check

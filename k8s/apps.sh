@@ -20,15 +20,17 @@ cd "$(dirname "$0")/.."                          # repo root
 CLUSTER="${CLUSTER:-apnea}"
 WAIT="${WAIT:-5m}"
 METRICS_SERVER_VERSION="${METRICS_SERVER_VERSION:-v0.7.2}"
-IMAGES="apnea-detector ahi-triage model-trainer device-simulator alert-check alert-service carbon-scheduler"
-DEPLOYMENTS="apnea-detector ahi-triage alert-check alert-service carbon-scheduler"
+IMAGES="apnea-detector ahi-triage model-trainer device-simulator alert-check alert-service carbon-scheduler doctor-dashboard"
+DEPLOYMENTS="apnea-detector ahi-triage alert-check alert-service carbon-scheduler doctor-dashboard"
 
 step() { printf '\n== %s\n' "$*"; }
 
 # ------------------------------------------------------------------ 1. model file
 # The detector image contains models/model.joblib (services/apnea-detector/Dockerfile).
 step "model file models/model.joblib"
-if [ ! -f models/model.joblib ]; then
+# the start model must be accurate-v0: results.model_version is a foreign key to model_versions
+# (db/init/04_model_versions.sql), so an older file (e.g. accurate-dev) is trained again
+if [ "$(python -c 'import joblib; print(joblib.load("models/model.joblib")["version"])' 2>/dev/null)" != "accurate-v0" ]; then
   python services/model-trainer/train.py --no-db --no-carbon
 fi
 ls -l models/model.joblib

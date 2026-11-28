@@ -1,8 +1,8 @@
 # ADR 0006: Monitoring of system health and AI behaviour
 
-- **Status:** Accepted
-- **Date:** 09.11.2026
-- **Use cases:** UC6
+## Status
+
+Accepted
 
 ## Context
 We must see that the system works and that the SLOs hold. Because an AI model makes medical decisions, we also need to see if the model still behaves well, and how much CO₂ the system uses.

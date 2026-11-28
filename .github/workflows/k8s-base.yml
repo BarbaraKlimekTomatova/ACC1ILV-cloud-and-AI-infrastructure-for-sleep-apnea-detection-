@@ -1,5 +1,5 @@
 # K8s base CI: the manifests fit together (fast), then the whole base on kind:
-# Strimzi Kafka + 5 topics, PostgreSQL with db/init/, region labels, device-simulator Job.
+# Strimzi Kafka + 4 topics, PostgreSQL with db/init/, region labels, device-simulator Job.
 name: k8s-base
 
 on:

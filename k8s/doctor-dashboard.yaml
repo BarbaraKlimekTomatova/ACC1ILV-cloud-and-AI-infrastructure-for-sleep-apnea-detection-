@@ -1,0 +1,48 @@
+# doctor-dashboard (UC4, UC3). Owner: Barbara.
+# Streamlit page for the doctor: reads results, raw_nights, alerts, patients and writes only
+# decisions (DB user doctor_dashboard, ADR 0007). No Kafka. Not moved by carbon (it is small).
+# Open it on kind:  kubectl port-forward service/doctor-dashboard 8501:8501  ->  http://localhost:8501
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: doctor-dashboard
+  labels: {app: doctor-dashboard}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: doctor-dashboard}
+  template:
+    metadata:
+      labels: {app: doctor-dashboard}
+    spec:
+      containers:
+        - name: doctor-dashboard
+          image: doctor-dashboard:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: apnea-db, key: doctor-dashboard}
+          ports:
+            - {name: http, containerPort: 8501}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          readinessProbe:
+            httpGet: {path: /_stcore/health, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          livenessProbe:
+            httpGet: {path: /_stcore/health, port: http}
+            initialDelaySeconds: 20
+            periodSeconds: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: doctor-dashboard
+  labels: {app: doctor-dashboard}
+spec:
+  selector: {app: doctor-dashboard}
+  ports:
+    - {name: http, port: 8501, targetPort: http}

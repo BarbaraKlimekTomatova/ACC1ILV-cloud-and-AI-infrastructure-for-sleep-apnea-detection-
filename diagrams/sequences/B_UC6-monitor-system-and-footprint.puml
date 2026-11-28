@@ -1,4 +1,10 @@
 @startuml B_UC6-monitor-system-and-footprint
+skinparam legend {
+  BackgroundColor #F7F8FA
+  BorderColor #D5D9DE
+  FontColor #333333
+  FontSize 11
+}
 skinparam dpi 200
 skinparam shadowing false
 skinparam defaultFontName Arial

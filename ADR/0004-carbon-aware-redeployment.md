@@ -1,14 +1,14 @@
 # ADR 0004: Carbon-aware redeployment
 
-- **Status:** Accepted
-- **Date:** 09.11.2026
-- **Use cases:** UC5
+## Status
+
+Accepted
 
 ## Context
 Electricity in different regions has different carbon intensity at different times. We want the detector to run where the electricity is cleaner right now. We simulate three regions (AT, NO, PL) as node labels in one cluster, with a carbon signal per region that changes over time (CSV replay).
 
 ## Options
-1. **Choose a green region once at deployment:** easy, but static. The professor said this is not enough.
+1. **Choose a green region once at deployment:** easy, but static: the region never changes when its carbon intensity rises.
 2. **Several clusters, one per region:** realistic, but expensive and complex for our project.
 3. **Move the pod inside one cluster:** the carbon-scheduler changes the `nodeAffinity` of the detector Deployment, and Kubernetes moves the pod with a rolling update.
 

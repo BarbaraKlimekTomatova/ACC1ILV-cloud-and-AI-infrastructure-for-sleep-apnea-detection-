@@ -18,11 +18,12 @@ This page describes all tables and who owns them:
 
 ## Schema
 
-Source (PlantUML): [21.11_B_database-schema_v1.puml](../diagrams/db_schema/21.11_B_database-schema_v1.puml) · Image: [21.11_B_database-schema_v1.png](../diagrams/db_schema/21.11_B_database-schema_v1.png)
+Source (PlantUML): [AB_database-schema.puml](../diagrams/db_schema/AB_database-schema.puml) · Image: [AB_database-schema.png](../diagrams/db_schema/AB_database-schema.png)
 
-![Database schema](../diagrams/db_schema/21.11_B_database-schema_v1.png)
+![Database schema](../diagrams/db_schema/AB_database-schema.png)
 
-`carbon_decisions` has no link to other tables. The dashed line `model_versions` → `results` is a link by value only: `results.model_version` holds the same text as `model_versions.version`, but there is no foreign key.
+`results.model_version` is a foreign key to `model_versions.version`: every result points to the model version that analysed the night.
+`carbon_decisions` is a **decision log** of the carbon-scheduler and has no relations on purpose: no other table or service reads it, people and Grafana do (see below).
 
 ### Types used
 
@@ -106,7 +107,7 @@ One row per analysed night: AHI and severity for the doctor, plus how the analys
 | `severity` | `TEXT` | string | no | `normal`, `mild`, `moderate`, `severe` | from the AHI: < 5 / 5–15 / 15–30 / ≥ 30 |
 | `event_count` | `INT` | integer | no | ≥ 0 | number of apnea events in the night |
 | `model` | `TEXT` | string | no | `fast` or `accurate` | which model ran (chosen by the carbon mode) |
-| `model_version` | `TEXT` | string | no | same text as `model_versions.version` | e.g. `accurate-v3` |
+| `model_version` | `TEXT` | string | no | **FK** → `model_versions.version` | e.g. `accurate-v3`, `rule-v1` |
 | `carbon_mode` | `TEXT` | string | no | `low_carbon` or `high_carbon` | carbon mode at analysis time |
 | `region` | `TEXT` | string | no | `AT`, `NO`, `PL` | where the analysis ran |
 | `kwh` | `REAL` | float | no | ≥ 0 | energy of the analysis (CPU time × `CPU_WATTS`) |
@@ -119,32 +120,34 @@ One row per analysed night: AHI and severity for the doctor, plus how the analys
 
 Index on `night_id` (the dashboard looks up the result of one night).
 Total CO₂ of one night = `gco2 + llm_gco2`.
-Same values as the `night-results` Kafka message ([`kafka/schemas/night-results-value.schema.json`](../kafka/schemas/night-results-value.schema.json)).
+The doctor-dashboard reads the results from this table (UC4); there is no Kafka topic for them.
 
 ---
 
 ## `model_versions` – `04_model_versions.sql`
 
-One row per trained model (UC7). Written by the model-trainer Job; GitHub Actions deploys a version only if its F1 is above our threshold (F1 gate, [ADR 0005](../ADR/0005-model-lifecycle-carbon-aware-retraining.md)).
+One row per trained model (UC7). Written by the model-trainer Job; a version is used only if its F1 is above our threshold (F1 gate, [ADR 0005](../ADR/0005-model-lifecycle-carbon-aware-retraining.md), [ADR 0013](../ADR/0013-model-file-inside-the-detector-image.md)).
+Two rows are there from the start (`04_model_versions.sql`), so that every `results.model_version` has its row: `accurate-v0` (the start model built into the detector image) and `rule-v1` (the fast model, a rule). The Job's versions start at `accurate-v1`.
 
 | Column | PostgreSQL type | Simple type | Required | Key / rule | Description |
 |---|---|---|---|---|---|
-| `version` | `TEXT` | string | yes | **PK** | e.g. `accurate-v3`; `results.model_version` uses the same text |
+| `version` | `TEXT` | string | yes | **PK** | e.g. `accurate-v3`; `results.model_version` points here (FK) |
 | `model` | `TEXT` | string | yes | `fast` or `accurate` | |
 | `trained_at` | `TIMESTAMPTZ` | datetime | no | default `now()` | when the training finished |
 | `train_nights` | `INT` | integer | no | ≥ 0 | how many nights were used for training |
 | `doctor_corrections_used` | `INT` | integer | no | ≥ 0 | how many doctor corrections (`decisions` with `action = correct`) were used for training |
-| `triggered_by` | `TEXT` | string | no | `schedule`, `manual`, `drift` | what started the training: weekly CronJob, the team, or monitoring (model drift) |
+| `triggered_by` | `TEXT` | string | no | `schedule`, `manual`, `drift` | what started the training: the carbon-scheduler in a low-carbon window (weekly), the team, or monitoring (model drift) |
 | `f1` | `REAL` | float | no | 0 – 1 | F1 score on the held-out Apnea-ECG nights |
 | `precision_score` | `REAL` | float | no | 0 – 1 | precision on the same nights |
 | `recall_score` | `REAL` | float | no | 0 – 1 | recall on the same nights |
 | `kwh` | `REAL` | float | no | ≥ 0 | energy of the training (CodeCarbon) |
 | `gco2` | `REAL` | float | no | ≥ 0 | CO₂ of the training in grams (CodeCarbon) |
 | `region` | `TEXT` | string | no | `AT`, `NO`, `PL` | where the training ran |
-| `status` | `TEXT` | string | no | `pending`, `approved`, `rejected`; default `pending` | result of the F1 gate in CI/CD |
-| `artifact_path` | `TEXT` | string | no | | where the model file is stored |
+| `status` | `TEXT` | string | no | `pending`, `approved`, `rejected`; default `pending` | result of the F1 gate |
+| `artifact_path` | `TEXT` | string | no | | where the trainer saved the model file |
+| `artifact` | `BYTEA` | bytes | no | | the `.joblib` model file itself |
 
-Life of a row: the trainer writes it with `status = pending` → CI/CD checks F1 → `approved` (deployed) or `rejected`.
+Life of a row: the trainer writes it with `status = pending` and the model in `artifact` → the F1 gate in the same Kubernetes Job sets `approved` or `rejected` → the apnea-detector loads the newest `approved` model within `MODEL_CHECK_S` (300 s) and uses it for the next minutes. Until then it uses the start model built into its image.
 
 ---
 
@@ -164,7 +167,7 @@ One row per urgent alert: SpO₂ went below 80 % (UC3). Written by the alert-ser
 Index on `night_id` (the dashboard looks up the alerts of one night).
 Alert latency for monitoring = `stored_at − detected_at` (must stay under 5 s).
 
-> **Solved:** the apnea-detector writes the `raw_nights` row at the **first minute** of the night, in its alert path that is never paused, before it sends any alert of that night. So the foreign key stays.
+> **Solved:** the apnea-detector writes the `raw_nights` row at the **first minute** of the night, in its store loop (consumer group `apnea-raw-store`, never paused). alert-service waits up to `FK_WAIT_S` (60 s) for that row before it stores an alert. So the foreign key stays.
 
 ---
 
@@ -189,7 +192,7 @@ Index on `result_id`.
 
 ## `carbon_decisions` – `07_carbon_decisions.sql`
 
-Log of what the carbon-scheduler did and why (UC5). Rows are only added.
+**Decision log** of the carbon-scheduler: what it did and why (UC5). Rows are only added. It is a log table on purpose: it has no foreign keys and no other table or service depends on it; people and Grafana read it to explain the carbon behaviour.
 
 | Column | PostgreSQL type | Simple type | Required | Key / rule | Description |
 |---|---|---|---|---|---|

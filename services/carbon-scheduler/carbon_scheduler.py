@@ -30,7 +30,12 @@ Every STEP_S seconds:
        mode   -> patch maxReplicas of the detector HPA: MAX_PODS_LOW (3) in low_carbon,
                  MAX_PODS_HIGH (1) in high_carbon, logged as "scale"
      Reconcile style: what was applied is remembered, a failed patch is tried again next step.
-     Needs the ServiceAccount carbon-scheduler (k8s/carbon-scheduler.yaml: patch deployments, hpa).
+  7. training (K8S_ACTUATE=1, ADR 0005, UC7): in low_carbon, when the newest model in
+     model_versions is older than TRAIN_EVERY_DAYS (7), create a Job from the suspended CronJob
+     model-trainer. So the weekly training runs only in a low-carbon window and nobody waits for one.
+     Not again while a training Job runs, and at most every TRAIN_RETRY_H (6) hours.
+     Needs the ServiceAccount carbon-scheduler (k8s/carbon-scheduler.yaml: patch the detector
+     deployment and hpa, read the CronJob model-trainer, create and list Jobs).
 
 With NO in REGIONS the cleanest region is always NO, so the mode is always low_carbon.
 To show high_carbon in the demo: REGIONS=AT,PL (AT is dirty at night) or FORCE_MODE=high_carbon.
@@ -38,7 +43,7 @@ To show high_carbon in the demo: REGIONS=AT,PL (AT is dirty at night) or FORCE_M
 The detector also writes the region of carbon-signal into apnea-events / results.
 
 The file has two halves:
-  1. the logic (clock, intensity, decision, Kubernetes patches): no Kafka, no database,
+  1. the logic (clock, intensity, decision, Kubernetes patches, training due): no Kafka, no database,
      no cluster, so the tests run without them
   2. Kafka, PostgreSQL, Kubernetes API, Prometheus metrics and the start
 """
@@ -92,6 +97,10 @@ DETECTOR_HPA = env("DETECTOR_HPA", "apnea-detector")
 REGION_LABEL = env("REGION_LABEL", "region")                         # node label (k8s/kind/cluster.yaml)
 MAX_PODS_LOW = int(env("MAX_PODS_LOW", "3"))                         # raw-signals has 3 partitions
 MAX_PODS_HIGH = int(env("MAX_PODS_HIGH", "1"))
+TRAINER_CRONJOB = env("TRAINER_CRONJOB", "model-trainer")           # template of the training Job (UC7)
+TRAIN_EVERY_DAYS = float(env("TRAIN_EVERY_DAYS", "7"))               # weekly training (ADR 0005); 0 = off
+TRAIN_RETRY_H = float(env("TRAIN_RETRY_H", "6"))                     # after starting a Job, wait this long
+TRAIN_CHECK_S = float(env("TRAIN_CHECK_S", "300"))                   # how often model_versions is read
 
 LOW, HIGH = "low_carbon", "high_carbon"
 log = logging.getLogger("carbon-scheduler")
@@ -288,9 +297,14 @@ class CarbonDecisions:
                           "VALUES (%s, %s, %s, %s, %s)",
                           (at, d["action"], d["region"], d["carbon_intensity"], d["reason"]))
 
+    def last_trained(self):
+        """Newest trained_at in model_versions (every DB user may read every table, ADR 0007)."""
+        return self.conn.execute("SELECT max(trained_at) FROM model_versions WHERE model = 'accurate'").fetchone()[0]
+
 
 class Kube:
-    """The two objects the carbon-scheduler may change (RBAC in k8s/carbon-scheduler.yaml).
+    """What the carbon-scheduler may do in the cluster (RBAC in k8s/carbon-scheduler.yaml):
+    patch the detector Deployment and HPA, start a training Job from the CronJob model-trainer.
     The client would send a dict as a JSON patch (a list of operations), so the content type
     is set: strategic merge patch, the same as `kubectl patch`."""
 
@@ -306,7 +320,8 @@ class Kube:
             config.load_kube_config()                     # from the laptop: kubectl's context
             default_ns = "default"
         self.ns = namespace or default_ns
-        self.apps, self.autoscaling = client.AppsV1Api(), client.AutoscalingV2Api()
+        self.apps, self.autoscaling, self.batch = client.AppsV1Api(), client.AutoscalingV2Api(), client.BatchV1Api()
+        self.api = client.ApiClient()
 
     def patch_deployment(self, body):
         self.apps.patch_namespaced_deployment(DETECTOR_DEPLOYMENT, self.ns, body, _content_type=self.PATCH)
@@ -319,9 +334,64 @@ class Kube:
                                                                     _content_type=self.PATCH)
         log.info("patched hpa/%s: maxReplicas %s", DETECTOR_HPA, body["spec"]["maxReplicas"])
 
+    def start_training(self, now):
+        """Create a Job from the CronJob model-trainer, unless a training Job still runs."""
+        jobs = self.batch.list_namespaced_job(self.ns, label_selector="app=model-trainer").items
+        if any(j.status and j.status.active for j in jobs):
+            log.info("a training Job is still running, no new one")
+            return None
+        cj = self.batch.read_namespaced_cron_job(TRAINER_CRONJOB, self.ns)
+        spec = self.api.sanitize_for_serialization(cj.spec.job_template.spec)
+        body = trainer_job(TRAINER_CRONJOB, cj.metadata.uid, spec, now)
+        self.batch.create_namespaced_job(self.ns, body)
+        return body["metadata"]["name"]
+
+
+# ---------------------------------------------------------------- training in a low-carbon window (step 7)
+def training_due(mode, last_trained, last_started, now, every_days=TRAIN_EVERY_DAYS, retry_h=TRAIN_RETRY_H):
+    """True if the weekly training should start now (ADR 0005): only in low_carbon, when the
+    newest model is older than every_days (or there is none), and not right after a start."""
+    if every_days <= 0 or mode != LOW:
+        return False
+    if last_started is not None and now - last_started < timedelta(hours=retry_h):
+        return False
+    return last_trained is None or now - last_trained >= timedelta(days=every_days)
+
+
+def trainer_job(cronjob, uid, job_spec, now):
+    """Job body from the CronJob, like `kubectl create job --from=cronjob/model-trainer`."""
+    return {"apiVersion": "batch/v1", "kind": "Job",
+            "metadata": {"name": f"{cronjob}-carbon-{now:%Y%m%d-%H%M%S}",
+                         "labels": {"app": "model-trainer", "started-by": "carbon-scheduler"},
+                         "annotations": {"cronjob.kubernetes.io/instantiate": "manual"},
+                         "ownerReferences": [{"apiVersion": "batch/v1", "kind": "CronJob", "name": cronjob,
+                                              "uid": uid, "controller": True}]},
+            "spec": job_spec}
+
+
+def maybe_train(scheduler, kube, last_trained, state, now):
+    """Start the training Job if it is due. `last_trained()` = newest trained_at in model_versions.
+    `state` keeps the time of the last check and the last start. Returns the Job name or None."""
+    if scheduler.mode != LOW or TRAIN_EVERY_DAYS <= 0:
+        return None
+    if state.get("checked") and (now - state["checked"]).total_seconds() < TRAIN_CHECK_S:
+        return None
+    state["checked"] = now
+    try:
+        if not training_due(scheduler.mode, last_trained(), state.get("started"), now):
+            return None
+        name = kube.start_training(now)
+    except Exception:  # noqa: BLE001  no training this time, the next check tries again
+        log.exception("could not start the training Job")
+        return None
+    if name:
+        state["started"] = now
+        log.info("low_carbon in %s: started training Job %s (UC7)", scheduler.region, name)
+    return name
+
 
 def run(producer, source, scheduler, clock, db, stop, metrics=None, sleep=time.sleep, kube=None):
-    applied = {}
+    applied, training = {}, {}
     while not stop():
         now = clock.now()
         values = source.read(now)
@@ -330,6 +400,10 @@ def run(producer, source, scheduler, clock, db, stop, metrics=None, sleep=time.s
             decisions += reconcile(scheduler, kube, applied)
             if metrics and applied.get("max_pods") is not None:
                 metrics["max_pods"].set(applied["max_pods"])
+            last_trained = getattr(db, "last_trained", None)          # no database = no training
+            if last_trained and maybe_train(scheduler, kube, last_trained, training,
+                                            datetime.now(timezone.utc)) and metrics:
+                metrics["trainings"].inc()
         if metrics:
             for r, v in values.items():
                 metrics["intensity"].labels(r).set(v)
@@ -362,7 +436,8 @@ def main():
     metrics = {"intensity": Gauge("carbon_intensity", "simulated gCO2/kWh", ["region"]),
                "high": Gauge("carbon_high_mode", "1 while the mode is high_carbon"),
                "decisions": Counter("carbon_decisions_total", "pause / resume / move / scale", ["action"]),
-               "max_pods": Gauge("carbon_detector_max_pods", "maxReplicas set on the detector HPA")}
+               "max_pods": Gauge("carbon_detector_max_pods", "maxReplicas set on the detector HPA"),
+               "trainings": Counter("carbon_trainings_started_total", "training Jobs started in a low-carbon window")}
     clock = SimClock(START_TIME, SPEED)
     db = None
     if USE_DB:
@@ -380,8 +455,10 @@ def main():
     if K8S_ACTUATE:
         try:
             kube = Kube()
-            log.info("Kubernetes: moves deployment/%s, scales hpa/%s (max %s / %s pods) in namespace %s",
-                     DETECTOR_DEPLOYMENT, DETECTOR_HPA, MAX_PODS_LOW, MAX_PODS_HIGH, kube.ns)
+            log.info("Kubernetes: moves deployment/%s, scales hpa/%s (max %s / %s pods), starts training "
+                     "from cronjob/%s every %g days in low_carbon, namespace %s",
+                     DETECTOR_DEPLOYMENT, DETECTOR_HPA, MAX_PODS_LOW, MAX_PODS_HIGH, TRAINER_CRONJOB,
+                     TRAIN_EVERY_DAYS, kube.ns)
         except Exception:  # noqa: BLE001  without a cluster the signal still goes out
             log.exception("no Kubernetes API, the detector is not moved or scaled")
     producer = Producer({"bootstrap.servers": KAFKA, "enable.idempotence": True})

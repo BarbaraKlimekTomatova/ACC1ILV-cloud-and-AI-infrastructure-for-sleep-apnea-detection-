@@ -100,7 +100,7 @@ def test_main_trains_and_saves_without_db(data_dir, tmp_path):
 def test_version_row_matches_table_columns():
     cols = ["version", "model", "trained_at", "train_nights", "doctor_corrections_used",
             "triggered_by", "f1", "precision_score", "recall_score", "kwh", "gco2",
-            "region", "status", "artifact_path"]
+            "region", "status", "artifact_path", "artifact"]
     row = T.version_row("accurate-v1", 20, "manual", {"f1": .9, "precision": .8, "recall": 1.},
                         0.001, 0.1, "AT", "models/model.joblib")
     assert list(row) == cols
@@ -137,4 +137,4 @@ def test_insert_version_writes_one_row():
     T.insert_version(conn, row)
     sql, params = conn.executed[0]
     assert sql.startswith("INSERT INTO model_versions (version, model,")
-    assert len(params) == 14 and conn.committed
+    assert len(params) == 15 and conn.committed

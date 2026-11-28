@@ -1,5 +1,5 @@
--- carbon_decisions: what the carbon-scheduler did and why, written by carbon-scheduler (Aliénor)
--- no foreign keys
+-- carbon_decisions: decision log of the carbon-scheduler (Aliénor): what it did and why (UC5)
+-- a log table on purpose: no foreign keys, no other table or service depends on it; rows are only added
 
 CREATE TABLE IF NOT EXISTS carbon_decisions (
     id                BIGSERIAL PRIMARY KEY,

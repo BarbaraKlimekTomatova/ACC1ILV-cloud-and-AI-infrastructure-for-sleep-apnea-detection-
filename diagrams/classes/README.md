@@ -8,24 +8,27 @@ tables) is in the sequence diagrams.
 
 | Service | Diagram | Owner |
 |---|---|---|
-| apnea-detector (with `services/common/features.py`) | [14.11_B_class-apnea-detector_v1.puml](14.11_B_class-apnea-detector_v1.puml) · [png](14.11_B_class-apnea-detector_v1.png) | Barbara |
-| ahi-triage | [14.11_B_class-ahi-triage_v1.puml](14.11_B_class-ahi-triage_v1.puml) · [png](14.11_B_class-ahi-triage_v1.png) | Barbara |
-| model-trainer (`train.py`, `gate.py`) | [14.11_B_class-model-trainer_v1.puml](14.11_B_class-model-trainer_v1.puml) · [png](14.11_B_class-model-trainer_v1.png) | Barbara |
-| services/common (`features.py`, `fast_model.py`), shared by apnea-detector and model-trainer | [24.11_B_class-common_v1.puml](24.11_B_class-common_v1.puml) · [png](24.11_B_class-common_v1.png) | Barbara |
-| device-simulator (`main.py`) | [28.11_A_class-device-simulator_v1.puml](28.11_A_class-device-simulator_v1.puml) · [png](28.11_A_class-device-simulator_v1.png) | Aliénor |
-| alert-check + alert-service (the alert path, UC3) | [28.11_A_class-alert-path_v1.puml](28.11_A_class-alert-path_v1.puml) · [png](28.11_A_class-alert-path_v1.png) | Aliénor |
-| carbon-scheduler | [28.11_A_class-carbon-scheduler_v1.puml](28.11_A_class-carbon-scheduler_v1.puml) · [png](28.11_A_class-carbon-scheduler_v1.png) | Aliénor |
+| apnea-detector (with `services/common/features.py`) | [B_class-apnea-detector.puml](B_class-apnea-detector.puml) · [png](B_class-apnea-detector.png) | Barbara |
+| ahi-triage | [B_class-ahi-triage.puml](B_class-ahi-triage.puml) · [png](B_class-ahi-triage.png) | Barbara |
+| model-trainer (`train.py`, `gate.py`) | [B_class-model-trainer.puml](B_class-model-trainer.puml) · [png](B_class-model-trainer.png) | Barbara |
+| doctor-dashboard (`dashboard.py`, UC4) | [B_class-doctor-dashboard.puml](B_class-doctor-dashboard.puml) · [png](B_class-doctor-dashboard.png) | Barbara |
+| services/common (`features.py`, `fast_model.py`), shared by apnea-detector and model-trainer | [B_class-common.puml](B_class-common.puml) · [png](B_class-common.png) | Barbara |
+| device-simulator (`main.py`) | [A_class-device-simulator.puml](A_class-device-simulator.puml) · [png](A_class-device-simulator.png) | Aliénor |
+| alert-check + alert-service (the alert path, UC3) | [A_class-alert-path.puml](A_class-alert-path.puml) · [png](A_class-alert-path.png) | Aliénor |
+| carbon-scheduler | [A_class-carbon-scheduler.puml](A_class-carbon-scheduler.puml) · [png](A_class-carbon-scheduler.png) | Aliénor |
 
-![apnea-detector](14.11_B_class-apnea-detector_v1.png)
+![apnea-detector](B_class-apnea-detector.png)
 
-![ahi-triage](14.11_B_class-ahi-triage_v1.png)
+![ahi-triage](B_class-ahi-triage.png)
 
-![model-trainer](14.11_B_class-model-trainer_v1.png)
+![model-trainer](B_class-model-trainer.png)
 
-![services/common](24.11_B_class-common_v1.png)
+![services/common](B_class-common.png)
 
-![device-simulator](28.11_A_class-device-simulator_v1.png)
+![device-simulator](A_class-device-simulator.png)
 
-![alert path](28.11_A_class-alert-path_v1.png)
+![alert path](A_class-alert-path.png)
 
-![carbon-scheduler](28.11_A_class-carbon-scheduler_v1.png)
+![carbon-scheduler](A_class-carbon-scheduler.png)
+
+![doctor-dashboard](B_class-doctor-dashboard.png)

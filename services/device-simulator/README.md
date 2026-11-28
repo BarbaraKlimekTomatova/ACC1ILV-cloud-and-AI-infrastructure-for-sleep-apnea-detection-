@@ -32,7 +32,7 @@ not delivered). Ctrl+C stops it cleanly.
 ```
 python data/03_to_kafka_messages.py --split demo
 pip install -r services/device-simulator/requirements.txt
-docker compose up -d                                   # Kafka + the 5 topics
+docker compose up -d                                   # Kafka + the 4 topics
 python services/device-simulator/main.py --speed 600
 ```
 
