@@ -1,0 +1,55 @@
+# GKE version of the same manifests (Owner: Barbara). Everything comes from k8s/ (the kind version);
+# this file only changes what is different on Google Cloud:
+#   - Kafka: 3 brokers, replication factor 3, min.insync.replicas 2 (ADR 0001), data kept on delete
+#   - images: ghcr.io/<owner>/apnea-<service> instead of <service>:dev (ADR 0014)
+#   - no Ollama in the cloud: the LLM summary is off (ADR 0009, the result is saved without it)
+# The files are outside this folder, so build it with the load restrictor off:
+#   kubectl kustomize --load-restrictor LoadRestrictionsNone k8s/gke | kubectl apply -f -
+# k8s/gke/deploy.sh does that (plus Strimzi, the db-init ConfigMap and monitoring).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../base/postgres.yaml
+  - ../base/kafka.yaml
+  - ../base/kafka-topics.yaml
+  - ../apnea-config.yaml
+  - ../apnea-detector.yaml
+  - ../ahi-triage.yaml
+  - ../model-trainer.yaml
+  - ../alert-check.yaml
+  - ../alert-service.yaml
+  - ../carbon-scheduler.yaml
+  - ../doctor-dashboard.yaml
+
+images:
+  - {name: apnea-detector,   newName: ghcr.io/barbaraklimektomatova/apnea-apnea-detector,   newTag: latest}
+  - {name: ahi-triage,       newName: ghcr.io/barbaraklimektomatova/apnea-ahi-triage,       newTag: latest}
+  - {name: model-trainer,    newName: ghcr.io/barbaraklimektomatova/apnea-model-trainer,    newTag: latest}
+  - {name: alert-check,      newName: ghcr.io/barbaraklimektomatova/apnea-alert-check,      newTag: latest}
+  - {name: alert-service,    newName: ghcr.io/barbaraklimektomatova/apnea-alert-service,    newTag: latest}
+  - {name: carbon-scheduler, newName: ghcr.io/barbaraklimektomatova/apnea-carbon-scheduler, newTag: latest}
+  - {name: doctor-dashboard, newName: ghcr.io/barbaraklimektomatova/apnea-doctor-dashboard, newTag: latest}
+
+patches:
+  # Kafka: 3 nodes (broker + controller), one per zone of the node pool, data survives a delete
+  - target: {kind: KafkaNodePool, name: dual-role}
+    patch: |-
+      - {op: replace, path: /spec/replicas, value: 3}
+      - {op: replace, path: /spec/storage/volumes/0/deleteClaim, value: false}
+      - {op: replace, path: /spec/storage/volumes/0/size, value: 10Gi}
+  - target: {kind: Kafka, name: apnea}
+    patch: |-
+      - {op: replace, path: /spec/kafka/config/offsets.topic.replication.factor, value: 3}
+      - {op: replace, path: /spec/kafka/config/transaction.state.log.replication.factor, value: 3}
+      - {op: replace, path: /spec/kafka/config/transaction.state.log.min.isr, value: 2}
+      - {op: replace, path: /spec/kafka/config/default.replication.factor, value: 3}
+      - {op: replace, path: /spec/kafka/config/min.insync.replicas, value: 2}
+  # every topic: 3 copies, so one broker can fail without losing a night
+  - target: {kind: KafkaTopic}
+    patch: |-
+      - {op: replace, path: /spec/replicas, value: 3}
+  # no Ollama on GKE (host.docker.internal exists only on the laptop)
+  - target: {kind: ConfigMap, name: apnea-config}
+    patch: |-
+      - {op: replace, path: /data/USE_LLM, value: "0"}

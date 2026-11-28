@@ -2,9 +2,9 @@
 #   1. model:  train the start model accurate-v0 and run the F1 gate; below the threshold nothing is built
 #   2. images: build and push the 8 images ghcr.io/<owner>/apnea-<service>:sha-<commit> and :latest
 #              (the detector image contains the start model of step 1, ADR 0013)
-#   3. deploy: kubectl apply -f k8s/ and set every Deployment and the trainer CronJob to the sha- tag,
+#   3. deploy: kubectl apply the GKE manifests (k8s/gke) and set every Deployment and the trainer CronJob to the sha- tag,
 #              only if the secret KUBE_CONFIG exists (GitHub environment "production")
-# Locally nothing changes: kind keeps the <service>:dev images (k8s/apps.sh).
+# Locally nothing changes: kind keeps the <service>:dev images (k8s/apps.sh). GKE setup: k8s/gke/README.md.
 name: cd
 
 on:
@@ -111,7 +111,7 @@ jobs:
           mkdir -p ~/.kube && printf '%s' "$KUBE_CONFIG" > ~/.kube/config
           prefix="${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/apnea"
           tag="sha-${GITHUB_SHA}"
-          kubectl apply -f k8s/
+          kubectl kustomize --load-restrictor LoadRestrictionsNone k8s/gke | kubectl apply -f -
           for d in apnea-detector ahi-triage alert-check alert-service carbon-scheduler doctor-dashboard; do
             kubectl set image "deployment/$d" "$d=$prefix-$d:$tag"
           done

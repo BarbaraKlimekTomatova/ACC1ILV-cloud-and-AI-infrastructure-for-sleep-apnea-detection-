@@ -36,12 +36,12 @@ numpy==2.5.4
 # same pins as services/carbon-scheduler/requirements.txt
 fastapi==0.115.6
 uvicorn==0.34.0
-jinja2==3.1.6                # HTML pages for the doctor-dashboard
+jinja2==3.1.6                # templates (fastapi)
 
 # --- Tests (CI with GitHub Actions) ------------------------------
 pytest==8.3.4
-pyyaml==6.0.2                # tests/k8s read the Kubernetes manifests
+pyyaml==6.0.3                # tests/k8s read the Kubernetes manifests
 httpx==0.28.1
 
 # --- Data download (data/01_download.py) --------------------------------------
-wfdb>=4.1                    # read PhysioNet records (UCDDB, Apnea-ECG): SpO2, airflow, apnea annotations
+wfdb==4.3.1                  # read PhysioNet records (UCDDB, Apnea-ECG): SpO2, airflow, apnea annotations
