@@ -29,8 +29,11 @@ In VS Code pick the interpreter `.venv312/bin/python` (Cmd+Shift+P → "Python: 
 ```
 kind create cluster --config k8s/kind/cluster.yaml   # cluster "apnea": control plane + 3 nodes AT / NO / PL
 bash k8s/base/install.sh                             # Strimzi Kafka + 5 topics, PostgreSQL with db/init/ (~3-5 min)
-USE_LLM=0 bash k8s/apps.sh                           # images, metrics-server, apnea-detector, ahi-triage, model-trainer
+USE_LLM=0 bash k8s/apps.sh                           # images, metrics-server, all services, model-trainer
 bash k8s/e2e.sh                                      # 5 demo nights -> results (~2 min), fails if a step is missing
+bash k8s/monitoring/install.sh                       # Prometheus, Grafana, Kafka exporter
+kubectl port-forward svc/doctor-dashboard 8501:8501  # doctor-dashboard: http://localhost:8501
+kubectl port-forward svc/grafana 3000:3000           # Grafana "System health": http://localhost:3000
 ```
 
 The end of `e2e.sh` shows the table `results` (AHI and severity of the 5 nights), the `/metrics` counters
@@ -40,8 +43,9 @@ and the HPA (1 → 3 detector pods during the burst), then `OK: 5 demo nights we
 | --- | --- | --- |
 | `k8s/kind/cluster.yaml` | Aliénor | kind cluster with the region labels (ADR 0004) |
 | `k8s/base/install.sh` | Aliénor | region labels, Strimzi, Kafka, topics, PostgreSQL |
-| `k8s/apps.sh` | Barbara | builds and loads all images, metrics-server, Barbara's services |
+| `k8s/apps.sh` | Barbara | builds and loads all images, metrics-server, all services (Aliénor's added) |
 | `k8s/e2e.sh` | Barbara | device-simulator Job → apnea-detector → ahi-triage → `results`, checks every step |
+| `k8s/monitoring/install.sh` | Aliénor | ConfigMaps from `monitoring/`, Prometheus, Grafana, Kafka exporter |
 
 Options: `USE_LLM=1 bash k8s/apps.sh` uses Ollama on the laptop (`host.docker.internal:11434`).
 `BURST=0 bash k8s/e2e.sh` sends the nights side by side like a real night (~7 min).
@@ -57,6 +61,7 @@ kubectl logs deployment/ahi-triage -f
 kubectl exec -it postgres-0 -- psql -U postgres -d sleep_apnea -c "select night_id, ahi, severity, model from results"
 kubectl port-forward svc/apnea-detector 8000:8000     # then http://localhost:8000/metrics
 kubectl create job --from=cronjob/model-trainer model-trainer-manual   # start a training by hand
+kubectl logs deployment/carbon-scheduler -f           # move / pause / resume / scale of the detector
 ```
 
 Send the nights again: `bash k8s/e2e.sh` (nights already in `results` are not saved twice).
@@ -71,9 +76,11 @@ kind delete cluster --name apnea                      # deletes everything, save
 
 ```
 docker compose --profile detector --profile triage --profile sim up --build
+docker compose --profile detector --profile triage --profile sim --profile monitoring up --build   # + Prometheus, Grafana
 ```
 
-PostgreSQL `localhost:5432`, Kafka `localhost:9092`, `/metrics` on ports 8000–8004.
+PostgreSQL `localhost:5432`, Kafka `localhost:9092`, `/metrics` on ports 8000–8005, doctor-dashboard
+http://localhost:8501, Grafana http://localhost:3000 (admin / admin), Prometheus http://localhost:9090.
 Without Ollama set `USE_LLM: "0"` for ahi-triage in `docker-compose.yml`.
 Stop with `docker compose down`, start from zero (empty database) with `docker compose down -v`.
 
@@ -89,7 +96,8 @@ bash scripts/compose-e2e.sh
 ## 4. Tests (no Docker needed)
 
 ```
-pytest tests/common tests/apnea-detector tests/ahi-triage tests/model-trainer tests/monitoring tests/k8s
+pytest                                                # all tests (settings in pytest.ini)
+python scripts/compare_models.py --markdown           # model comparison: F1, CPU time, gCO2 (~1.5 min)
 ```
 
 The same tests run in GitHub Actions (`.github/workflows/`), `k8s-base` and `k8s-e2e` also start a kind cluster.
