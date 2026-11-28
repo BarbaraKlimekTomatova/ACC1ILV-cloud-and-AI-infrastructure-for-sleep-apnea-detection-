@@ -40,7 +40,10 @@ ENV SCHEMA_DIR=/app/kafka/schemas \
     MESSAGES_DIR=/app/kafka/messages/raw-signals \
     KAFKA_BOOTSTRAP=kafka:29092 \
     SPEED=60 \
+    METRICS_PORT=8005 \
     PYTHONUNBUFFERED=1
 
+# Prometheus /metrics
+EXPOSE 8005
 USER nobody
 ENTRYPOINT ["python", "services/device-simulator/main.py"]

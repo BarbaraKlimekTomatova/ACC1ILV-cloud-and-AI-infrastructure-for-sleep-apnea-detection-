@@ -10,6 +10,11 @@ alert into the `alerts` table (db/init/05_alerts.sql) as the database user `aler
     so  stored_at - detected_at  is the alert latency (SLO < 5 s, also in /metrics).
   * Kafka can deliver a message twice (and the detector's own alert loop can send the same
     alert): a second alert for the same night and minute is skipped, not stored twice.
+  * Grouped alerts: at most one alert per night (= per patient) in GROUP_MINUTES (10) minutes
+    of the night. A long desaturation sends an alert every minute; the doctor should get ONE
+    alert for it, not ten. The night minute is used, not the wall clock, so burst mode and
+    replays group the same way. GROUP_MINUTES=1 = only the same minute is skipped.
+    The full SpO2 curve stays in raw_nights, so the dashboard still shows the lowest value.
   * alerts.night_id points to raw_nights. That row is created by the apnea-detector's
     never-paused loop at the first minute of the night. If it is not there yet, the insert
     is retried for FK_WAIT_S seconds; after that the alert is logged as an ERROR, counted in
@@ -44,18 +49,21 @@ TOPIC = env("TOPIC", "alerts")
 DATABASE_URL = env("DATABASE_URL", "postgresql://alert_service:dev_alert_service@localhost:5432/sleep_apnea")
 SCHEMA_DIR = Path(env("SCHEMA_DIR", str(ROOT / "kafka" / "schemas")))
 FK_WAIT_S = float(env("FK_WAIT_S", "60"))                            # wait for the raw_nights row
+GROUP_MINUTES = max(1, int(env("GROUP_MINUTES", "10")))              # at most 1 alert per night in 10 min
 RETRY_S = float(env("RETRY_S", "1"))
 METRICS_PORT = int(env("METRICS_PORT", "8003"))
 
 log = logging.getLogger("alert-service")
 ALERT_SCHEMA = Draft202012Validator(json.loads((SCHEMA_DIR / "alerts-value.schema.json").read_text()))
 
-# skip the alert if the same night + minute is already stored (no UNIQUE constraint in the table,
-# and alert_service may read every table, so WHERE NOT EXISTS works without a schema change)
+# skip the alert if the same night already has an alert less than GROUP_MINUTES minutes away
+# (window 1 = the same minute only). No UNIQUE constraint in the table, and alert_service may
+# read every table, so WHERE NOT EXISTS works without a schema change.
 INSERT_SQL = """
 INSERT INTO alerts (night_id, minute, spo2_min, detected_at)
 SELECT %(night_id)s, %(minute)s, %(spo2_min)s, %(detected_at)s
-WHERE NOT EXISTS (SELECT 1 FROM alerts WHERE night_id = %(night_id)s AND minute = %(minute)s)
+WHERE NOT EXISTS (SELECT 1 FROM alerts WHERE night_id = %(night_id)s
+                  AND abs(minute - %(minute)s) < %(window)s)
 RETURNING alert_id, stored_at
 """
 
@@ -74,23 +82,26 @@ def parse_alert(value):
         return None
 
 
-def row_params(alert):
+def row_params(alert, window=GROUP_MINUTES):
     return {"night_id": alert["night_id"], "minute": alert["minute"],
-            "spo2_min": alert["spo2_min"], "detected_at": alert["detected_at_dt"]}
+            "spo2_min": alert["spo2_min"], "detected_at": alert["detected_at_dt"],
+            "window": max(1, int(window))}
 
 
 class MissingNight(Exception):
     """The raw_nights row of this alert does not exist (yet)."""
 
 
-def store(db, alert, fk_wait_s=FK_WAIT_S, retry_s=RETRY_S, sleep=time.sleep, clock=time.monotonic):
-    """Insert one alert. Returns "stored", "duplicate" or "dropped" (raw_nights row never came).
-    `db.insert(params)` returns (alert_id, stored_at) or None for a duplicate,
+def store(db, alert, fk_wait_s=FK_WAIT_S, retry_s=RETRY_S, sleep=time.sleep, clock=time.monotonic,
+          window=GROUP_MINUTES):
+    """Insert one alert. Returns ("stored", (alert_id, stored_at)), "duplicate" (same minute, or
+    grouped with an alert less than `window` minutes away) or "dropped" (raw_nights row never came).
+    `db.insert(params)` returns (alert_id, stored_at) or None for a skipped alert,
     and raises MissingNight on a foreign key error."""
     give_up = clock() + fk_wait_s
     while True:
         try:
-            row = db.insert(row_params(alert))
+            row = db.insert(row_params(alert, window))
             return "duplicate" if row is None else ("stored", row)
         except MissingNight:
             if clock() >= give_up:
@@ -145,7 +156,8 @@ def run(consumer, db, stop, metrics=None):
                 if metrics:
                     metrics["dropped"].inc()
             elif result == "duplicate":
-                log.info("alert %s minute %s already stored, skipped", alert["night_id"], alert["minute"])
+                log.info("alert %s minute %s skipped: an alert of this night less than %s min away is stored",
+                         alert["night_id"], alert["minute"], GROUP_MINUTES)
                 if metrics:
                     metrics["duplicates"].inc()
             else:
@@ -167,7 +179,8 @@ def main():
     start_http_server(METRICS_PORT)
     metrics = {
         "stored": Counter("alert_service_alerts_stored_total", "alerts written to the alerts table"),
-        "duplicates": Counter("alert_service_duplicates_total", "alerts skipped, same night and minute"),
+        "duplicates": Counter("alert_service_duplicates_total",
+                              "alerts skipped: same minute, or grouped (GROUP_MINUTES)"),
         "dropped": Counter("alert_service_dropped_total", "alerts not stored: no raw_nights row"),
         "latency": Histogram("alert_service_latency_seconds", "stored_at - detected_at (SLO < 5 s)",
                              buckets=(0.1, 0.25, 0.5, 1, 2, 5, 10, 30)),
@@ -178,7 +191,8 @@ def main():
     stopping = []
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda *_: stopping.append(1))
-    log.info("alert-service: %s -> table alerts, group %s", TOPIC, GROUP)
+    log.info("alert-service: %s -> table alerts, group %s, at most 1 alert per night in %s min",
+             TOPIC, GROUP, GROUP_MINUTES)
     try:
         run(consumer, AlertsTable(DATABASE_URL), lambda: bool(stopping), metrics)
     except Exception:  # noqa: BLE001

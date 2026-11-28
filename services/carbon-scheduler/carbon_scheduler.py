@@ -22,18 +22,25 @@ Every STEP_S seconds:
   3. mode: high_carbon if the intensity of that region is above HIGH_CARBON_THRESHOLD (300)
   4. send carbon-signal when the region or the mode changes, or the intensity moved by more
      than RESEND_PCT (10 %) since the last message (the detector uses it for the gCO2 of a night)
-  5. log the decision in the table carbon_decisions (pause / resume / move), as DB user
+  5. log the decision in the table carbon_decisions (pause / resume / move / scale), as DB user
      carbon_scheduler (ADR 0007). USE_DB=0 = no database.
+  6. Kubernetes (K8S_ACTUATE=1, ADR 0003 / 0004): make the cluster follow the decision
+       region -> patch the nodeAffinity of the apnea-detector Deployment to that region;
+                 Kubernetes moves the pod with a rolling update (Kafka keeps the offsets)
+       mode   -> patch maxReplicas of the detector HPA: MAX_PODS_LOW (3) in low_carbon,
+                 MAX_PODS_HIGH (1) in high_carbon, logged as "scale"
+     Reconcile style: what was applied is remembered, a failed patch is tried again next step.
+     Needs the ServiceAccount carbon-scheduler (k8s/carbon-scheduler.yaml: patch deployments, hpa).
 
 With NO in REGIONS the cleanest region is always NO, so the mode is always low_carbon.
 To show high_carbon in the demo: REGIONS=AT,PL (AT is dirty at night) or FORCE_MODE=high_carbon.
 
-Moving the detector pod itself (patching nodeAffinity in Kubernetes) is not done here yet;
-the detector already writes the region of carbon-signal into apnea-events / results.
+The detector also writes the region of carbon-signal into apnea-events / results.
 
 The file has two halves:
-  1. the logic (clock, intensity, decision): no Kafka, no database, so the tests run without them
-  2. Kafka, PostgreSQL, Prometheus metrics and the start
+  1. the logic (clock, intensity, decision, Kubernetes patches): no Kafka, no database,
+     no cluster, so the tests run without them
+  2. Kafka, PostgreSQL, Kubernetes API, Prometheus metrics and the start
 """
 
 import csv
@@ -76,6 +83,15 @@ STEP_S = float(env("STEP_S", "5"))                                   # real seco
 SPEED = float(env("SPEED", "1"))                                     # simulated seconds per real second
 START_TIME = env("START_TIME") or None                               # HH:MM, empty = now
 METRICS_PORT = int(env("METRICS_PORT", "8004"))
+
+# Kubernetes (step 6): off by default, so docker compose and the tests never touch a cluster
+K8S_ACTUATE = env("K8S_ACTUATE", "0") == "1"
+K8S_NAMESPACE = env("K8S_NAMESPACE") or None                         # empty = the pod's namespace
+DETECTOR_DEPLOYMENT = env("DETECTOR_DEPLOYMENT", "apnea-detector")
+DETECTOR_HPA = env("DETECTOR_HPA", "apnea-detector")
+REGION_LABEL = env("REGION_LABEL", "region")                         # node label (k8s/kind/cluster.yaml)
+MAX_PODS_LOW = int(env("MAX_PODS_LOW", "3"))                         # raw-signals has 3 partitions
+MAX_PODS_HIGH = int(env("MAX_PODS_HIGH", "1"))
 
 LOW, HIGH = "low_carbon", "high_carbon"
 log = logging.getLogger("carbon-scheduler")
@@ -207,6 +223,49 @@ class Scheduler:
         return None, decisions
 
 
+# ---------------------------------------------------------------- Kubernetes patches (step 6)
+def affinity_patch(region, label=REGION_LABEL):
+    """Patch for the detector Deployment: prefer nodes with region=<region> (ADR 0004).
+    "preferred", like k8s/apnea-detector.yaml, so the pod still starts if that node is full.
+    The list is replaced as a whole (no merge key), so the old region is gone."""
+    return {"spec": {"template": {"spec": {"affinity": {"nodeAffinity": {
+        "preferredDuringSchedulingIgnoredDuringExecution": [{
+            "weight": 100,
+            "preference": {"matchExpressions": [{"key": label, "operator": "In", "values": [region]}]},
+        }]}}}}}}
+
+
+def max_pods(mode, low=MAX_PODS_LOW, high=MAX_PODS_HIGH):
+    return high if mode == HIGH else low
+
+
+def hpa_patch(n):
+    return {"spec": {"maxReplicas": int(n)}}
+
+
+def reconcile(scheduler, kube, applied):
+    """Make the cluster follow the scheduler. `applied` = {"region", "max_pods"} already in the
+    cluster (updated here). Returns rows for carbon_decisions ("scale"). A failed patch is
+    logged and tried again at the next step."""
+    rows = []
+    region, n = scheduler.region, max_pods(scheduler.mode)
+    if region and region != applied.get("region"):
+        try:
+            kube.patch_deployment(affinity_patch(region))
+            applied["region"] = region
+        except Exception:  # noqa: BLE001  the signal must go on, the next step tries again
+            log.exception("could not move %s to %s", DETECTOR_DEPLOYMENT, region)
+    if scheduler.mode and n != applied.get("max_pods"):
+        try:
+            kube.patch_hpa(hpa_patch(n))
+            old, applied["max_pods"] = applied.get("max_pods"), n
+            rows.append({"action": "scale", "region": region, "carbon_intensity": None,
+                         "reason": f"max detector pods {old if old is not None else '?'} -> {n} ({scheduler.mode})"})
+        except Exception:  # noqa: BLE001
+            log.exception("could not set maxReplicas of %s to %s", DETECTOR_HPA, n)
+    return rows
+
+
 def make_source():
     return CsvReplay(CARBON_CSV, REGIONS) if CARBON_CSV else Simulated(REGIONS)
 
@@ -230,17 +289,55 @@ class CarbonDecisions:
                           (at, d["action"], d["region"], d["carbon_intensity"], d["reason"]))
 
 
-def run(producer, source, scheduler, clock, db, stop, metrics=None, sleep=time.sleep):
+class Kube:
+    """The two objects the carbon-scheduler may change (RBAC in k8s/carbon-scheduler.yaml).
+    The client would send a dict as a JSON patch (a list of operations), so the content type
+    is set: strategic merge patch, the same as `kubectl patch`."""
+
+    PATCH = "application/strategic-merge-patch+json"
+
+    def __init__(self, namespace=K8S_NAMESPACE):
+        from kubernetes import client, config
+        try:
+            config.load_incluster_config()
+            ns_file = Path("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
+            default_ns = ns_file.read_text().strip() if ns_file.exists() else "default"
+        except config.ConfigException:
+            config.load_kube_config()                     # from the laptop: kubectl's context
+            default_ns = "default"
+        self.ns = namespace or default_ns
+        self.apps, self.autoscaling = client.AppsV1Api(), client.AutoscalingV2Api()
+
+    def patch_deployment(self, body):
+        self.apps.patch_namespaced_deployment(DETECTOR_DEPLOYMENT, self.ns, body, _content_type=self.PATCH)
+        log.info("patched deployment/%s: region %s", DETECTOR_DEPLOYMENT,
+                 body["spec"]["template"]["spec"]["affinity"]["nodeAffinity"]
+                 ["preferredDuringSchedulingIgnoredDuringExecution"][0]["preference"]["matchExpressions"][0]["values"][0])
+
+    def patch_hpa(self, body):
+        self.autoscaling.patch_namespaced_horizontal_pod_autoscaler(DETECTOR_HPA, self.ns, body,
+                                                                    _content_type=self.PATCH)
+        log.info("patched hpa/%s: maxReplicas %s", DETECTOR_HPA, body["spec"]["maxReplicas"])
+
+
+def run(producer, source, scheduler, clock, db, stop, metrics=None, sleep=time.sleep, kube=None):
+    applied = {}
     while not stop():
         now = clock.now()
         values = source.read(now)
         msg, decisions = scheduler.step(values, now)
+        if kube:
+            decisions += reconcile(scheduler, kube, applied)
+            if metrics and applied.get("max_pods") is not None:
+                metrics["max_pods"].set(applied["max_pods"])
         if metrics:
             for r, v in values.items():
                 metrics["intensity"].labels(r).set(v)
             metrics["high"].set(scheduler.mode == HIGH)
         for d in decisions:
             log.info("%s %s: %s", now.strftime("%H:%M"), d["action"], d["reason"])
+            if d["carbon_intensity"] is None:
+                d["carbon_intensity"] = values.get(d["region"])
             if metrics:
                 metrics["decisions"].labels(d["action"]).inc()
             if db:
@@ -264,7 +361,8 @@ def main():
     start_http_server(METRICS_PORT)
     metrics = {"intensity": Gauge("carbon_intensity", "simulated gCO2/kWh", ["region"]),
                "high": Gauge("carbon_high_mode", "1 while the mode is high_carbon"),
-               "decisions": Counter("carbon_decisions_total", "pause / resume / move", ["action"])}
+               "decisions": Counter("carbon_decisions_total", "pause / resume / move / scale", ["action"]),
+               "max_pods": Gauge("carbon_detector_max_pods", "maxReplicas set on the detector HPA")}
     clock = SimClock(START_TIME, SPEED)
     db = None
     if USE_DB:
@@ -278,9 +376,17 @@ def main():
     log.info("carbon-scheduler: regions %s, threshold %.0f g/kWh, %s, simulated time %s x%g%s",
              ",".join(REGIONS), HIGH_CARBON_THRESHOLD, f"CSV {CARBON_CSV}" if CARBON_CSV else "daily curve",
              clock.now().strftime("%H:%M"), SPEED, f", FORCE_MODE={FORCE_MODE}" if FORCE_MODE else "")
+    kube = None
+    if K8S_ACTUATE:
+        try:
+            kube = Kube()
+            log.info("Kubernetes: moves deployment/%s, scales hpa/%s (max %s / %s pods) in namespace %s",
+                     DETECTOR_DEPLOYMENT, DETECTOR_HPA, MAX_PODS_LOW, MAX_PODS_HIGH, kube.ns)
+        except Exception:  # noqa: BLE001  without a cluster the signal still goes out
+            log.exception("no Kubernetes API, the detector is not moved or scaled")
     producer = Producer({"bootstrap.servers": KAFKA, "enable.idempotence": True})
     try:
-        run(producer, make_source(), Scheduler(), clock, db, lambda: bool(stopping), metrics)
+        run(producer, make_source(), Scheduler(), clock, db, lambda: bool(stopping), metrics, kube=kube)
     except Exception:  # noqa: BLE001
         log.exception("carbon-scheduler crashed")
         sys.exit(1)
