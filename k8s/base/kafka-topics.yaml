@@ -4,6 +4,8 @@
 #
 # Order = the way one night flows through the system (data/03_to_kafka_messages.py).
 # replicas: 1 because the cluster has 1 broker (k8s/base/kafka.yaml).
+# retention.ms = 7 days on every topic (doc/data-privacy.md): long enough for a night to wait for
+# low carbon and to replay a week, then the health data is deleted from Kafka.
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata:
@@ -12,6 +14,8 @@ metadata:
 spec:
   partitions: 3                    # up to 3 apnea-detector pods share the work (HPA 1-3, ADR 0001)
   replicas: 1
+  config:
+    retention.ms: 604800000        # 7 days
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
@@ -21,6 +25,8 @@ metadata:
 spec:
   partitions: 1
   replicas: 1
+  config:
+    retention.ms: 604800000        # 7 days
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
@@ -30,6 +36,8 @@ metadata:
 spec:
   partitions: 1
   replicas: 1
+  config:
+    retention.ms: 604800000        # 7 days
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
@@ -39,6 +47,8 @@ metadata:
 spec:
   partitions: 1
   replicas: 1
+  config:
+    retention.ms: 604800000        # 7 days
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
@@ -48,3 +58,5 @@ metadata:
 spec:
   partitions: 1
   replicas: 1
+  config:
+    retention.ms: 604800000        # 7 days

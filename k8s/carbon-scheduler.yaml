@@ -1,0 +1,103 @@
+# carbon-scheduler (UC5, ADR 0003, ADR 0004). Owner: Aliénor.
+# Simulates the carbon intensity of AT / NO / PL, sends carbon-signal, logs carbon_decisions and
+# (K8S_ACTUATE=1) makes the cluster follow:
+#   * cleanest region -> nodeAffinity of deployment/apnea-detector (Kubernetes moves the pod)
+#   * high_carbon     -> maxReplicas of hpa/apnea-detector = 1, low_carbon -> 3
+# Exactly 1 pod: two schedulers would fight over the detector.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: carbon-scheduler
+  labels: {app: carbon-scheduler}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: carbon-scheduler}
+  template:
+    metadata:
+      labels: {app: carbon-scheduler}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8004"
+    spec:
+      serviceAccountName: carbon-scheduler
+      containers:
+        - name: carbon-scheduler
+          image: carbon-scheduler:dev
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: {name: apnea-config}     # KAFKA_BOOTSTRAP
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: apnea-db, key: carbon-scheduler}
+            - name: K8S_ACTUATE                       # move and scale the detector
+              value: "1"
+            - name: REGIONS                           # demo: "AT,PL" to see high_carbon at night
+              value: "AT,NO,PL"
+            - name: HIGH_CARBON_THRESHOLD             # gCO2/kWh
+              value: "300"
+            - name: MAX_PODS_LOW
+              value: "3"
+            - name: MAX_PODS_HIGH
+              value: "1"
+            - name: FORCE_MODE                        # demo: low_carbon / high_carbon
+              value: ""
+            - name: SPEED                             # demo: 60 = one simulated minute per second
+              value: "1"
+            - name: START_TIME
+              value: ""
+            - name: METRICS_PORT
+              value: "8004"
+          ports:
+            - {name: metrics, containerPort: 8004}
+          resources:
+            requests: {cpu: 20m, memory: 96Mi}
+            limits: {cpu: 200m, memory: 192Mi}
+          livenessProbe:
+            httpGet: {path: /metrics, port: metrics}
+            initialDelaySeconds: 15
+            periodSeconds: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: carbon-scheduler
+  labels: {app: carbon-scheduler}
+spec:
+  selector: {app: carbon-scheduler}
+  ports:
+    - {name: metrics, port: 8004, targetPort: metrics}
+---
+# least privilege: read and patch ONLY the detector Deployment and its HPA, nothing else
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: carbon-scheduler
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: carbon-scheduler
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["apnea-detector"]
+    verbs: ["get", "patch"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    resourceNames: ["apnea-detector"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: carbon-scheduler
+subjects:
+  - kind: ServiceAccount
+    name: carbon-scheduler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: carbon-scheduler
