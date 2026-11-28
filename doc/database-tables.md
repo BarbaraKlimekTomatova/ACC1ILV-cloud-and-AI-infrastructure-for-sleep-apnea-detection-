@@ -228,4 +228,4 @@ Passwords are `dev_<user>` (e.g. `dev_alert_service`) for local development only
 docker compose up -d
 docker compose exec postgres psql -U postgres -d sleep_apnea -c "\d patients"
 ```
-`\d <table>` shows the columns and types of a table, `\dt` lists all tables, `\du` lists the users. Or open [`db/explore_db.ipynb`](../db/explore_db.ipynb).
+`\d <table>` shows the columns and types of a table, `\dt` lists all tables, `\du` lists the users. Or open [`notebooks/explore_db.ipynb`](../notebooks/explore_db.ipynb).
