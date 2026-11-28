@@ -53,6 +53,6 @@ spec:
       default.replication.factor: 1
       min.insync.replicas: 1
       group.initial.rebalance.delay.ms: 0
-      auto.create.topics.enable: false   # only our 5 topics (k8s/base/kafka-topics.yaml)
+      auto.create.topics.enable: false   # only our 4 topics (k8s/base/kafka-topics.yaml)
   entityOperator:
     topicOperator: {}              # turns the KafkaTopic resources into real topics

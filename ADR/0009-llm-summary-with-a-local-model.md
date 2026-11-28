@@ -1,8 +1,8 @@
 # ADR 0009: LLM summary for the doctor with a small local model
 
-- **Status:** Accepted
-- **Date:** 22.11.2026
-- **Use cases:** UC2 (step 8, alternative flow A4), UC4
+## Status
+
+Accepted
 
 ## Context
 For every analysed night ahi-triage writes a short text for the doctor (`results.llm_summary`, UC2 step 8),
@@ -34,6 +34,6 @@ We use option 3.
   can show it next to the analysis in Grafana.
 - The text of a 1B model is simple and can contain small mistakes. The numbers in `results` stay the truth;
   the text is only a help for the doctor.
-- Ollama is one more process to run (laptop locally, a Deployment in Kubernetes later).
+- Ollama is one more process to run (on the laptop, reached from the cluster as `host.docker.internal`).
 - **Sustainability trade-off:** a model 100 times smaller than a cloud LLM, one call per night (not per
   minute), and the summary can be switched off with `USE_LLM=0`.

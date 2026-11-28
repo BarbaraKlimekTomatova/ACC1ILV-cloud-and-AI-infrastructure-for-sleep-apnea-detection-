@@ -1,0 +1,108 @@
+@startuml A_UC5-adapt-to-carbon
+skinparam legend {
+  BackgroundColor #F7F8FA
+  BorderColor #D5D9DE
+  FontColor #333333
+  FontSize 11
+}
+skinparam dpi 200
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam sequenceMessageAlign center
+skinparam ArrowColor #444444
+skinparam sequence {
+  LifeLineBorderColor #BBBBBB
+  ParticipantBorderColor #666666
+  ParticipantBackgroundColor #FFFFFF
+  ActorBorderColor #666666
+  ActorBackgroundColor #FFFFFF
+  GroupBorderColor #999999
+}
+skinparam database {
+  BorderColor #666666
+  BackgroundColor #FFFFFF
+}
+skinparam queue {
+  BorderColor #666666
+  BackgroundColor #FEF3C7
+}
+skinparam note {
+  BorderColor #BBBBBB
+  BackgroundColor #FFFFFF
+}
+hide footbox
+autonumber
+title UC5 – Adapt to carbon intensity
+
+participant "Carbon intensity source\n(simulated curve or CSV)" as SRC
+participant "carbon-scheduler" as SCH
+participant "Kubernetes API" as K8S
+database "PostgreSQL" as DB
+queue "carbon-signal" as CS
+participant "apnea-detector" as DET
+
+loop every STEP_S (simulated clock)
+  SCH -> SRC : intensity of AT, NO, PL
+  activate SCH
+  activate SRC
+  SRC --> SCH : gCO2/kWh per region
+  deactivate SRC
+  SCH -> SCH : region: move only if another region is\n> 20 % cleaner and the last move was ≥ 15 min ago
+  SCH -> SCH : mode: high_carbon if the intensity\nof the region is > 300 gCO2/kWh
+
+  opt region differs from the one in the cluster (ADR 0004)
+    SCH -> K8S : patch Deployment apnea-detector:\nnodeAffinity region = new region
+    activate K8S
+    K8S --> SCH : ok
+    K8S -> K8S : rolling update: new pod on a node\nof that region, then the old pod stops
+    deactivate K8S
+  end
+
+  opt max pods differ from the HPA (ADR 0003)
+    alt high_carbon
+      SCH -> K8S : patch HPA apnea-detector: maxReplicas = 1
+    else low_carbon
+      SCH -> K8S : patch HPA apnea-detector: maxReplicas = 3
+    end
+    activate K8S
+    K8S --> SCH : ok
+    deactivate K8S
+  end
+
+  opt a decision was taken (move / pause / resume / scale)
+    SCH -> DB : INSERT carbon_decisions (action, reason)
+    activate DB
+    DB --> SCH : ok
+    deactivate DB
+  end
+
+  opt region or mode changed, or intensity moved > 10 %
+    SCH ->> CS : carbon-signal (region, intensity, mode)
+    CS ->> DET : carbon mode
+    activate DET
+    DET -> DET : decide: accurate / fast / pause (UC2)
+    deactivate DET
+  end
+
+  opt low_carbon and the weekly training is due (ADR 0005)
+    SCH -> DB : last trained_at in model_versions
+    activate DB
+    DB --> SCH : trained_at
+    deactivate DB
+    opt more than 7 days ago
+      SCH -> K8S : create Job from CronJob model-trainer
+      activate K8S
+      K8S --> SCH : Job created (continues in UC7)
+      deactivate K8S
+    end
+  end
+  deactivate SCH
+end
+
+legend bottom right
+  ->>  asynchronous message (Kafka topic)
+  ->   synchronous call (SQL, HTTP, Kubernetes API)
+  -->  reply
+endlegend
+@enduml

@@ -1,8 +1,8 @@
 # ADR 0002: Separate alert path that never waits
 
-- **Status:** Accepted
-- **Date:** 09.11.2026
-- **Use cases:** UC3, UC5
+## Status
+
+Accepted
 
 ## Context
 When SpO₂ goes below 80 %, the doctor must get an alert within 5 seconds. But the normal analysis is paused when the carbon intensity is high (ADR 0001). The alert must not wait together with the analysis.

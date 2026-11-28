@@ -13,7 +13,7 @@ The step numbers below are the numbers in the diagram.
 | **Trigger** | The simulator starts a night of a patient (or many nights at once in burst mode). |
 | **Precondition** | Kafka and PostgreSQL run; the topics exist; the carbon-scheduler sends `carbon-signal` (UC5); an approved model is in `model_versions` (UC7) or the start model is in the detector image. |
 | **Services** | `device-simulator`, `apnea-detector`, `alert-check`, `alert-service`, `ahi-triage`, Ollama |
-| **Data** | Kafka `raw-signals` → `raw_nights`; `raw-signals` → `alerts` → table `alerts`; `raw-signals` → `apnea-events` → `results` → `night-results` (schemas in [`kafka/schemas/`](../../kafka/schemas/)) |
+| **Data** | Kafka `raw-signals` → `raw_nights`; `raw-signals` → `alerts` → table `alerts`; `raw-signals` → `apnea-events` → table `results`, which the doctor-dashboard reads in UC4 (schemas in [`kafka/schemas/`](../../kafka/schemas/)) |
 | **Decisions** | [ADR 0001](../../ADR/0001-kafka-as-a-buffer-for-time-shifting.md), [ADR 0002](../../ADR/0002-separate-alert-path-that-never-waits.md), [ADR 0003](../../ADR/0003-carbon-aware-strategy.md), [ADR 0007](../../ADR/0007-one-postgresql-database-with-table-ownership.md), [ADR 0008](../../ADR/0008-one-feature-code-for-training-and-live.md), [ADR 0009](../../ADR/0009-llm-summary-with-a-local-model.md) |
 
 ## Before the night (steps 1–2)
@@ -39,7 +39,7 @@ The `apnea-detector` reads `carbon-signal` and keeps the newest carbon mode and 
 - **A1 – SpO₂ ≥ 80 %:** no alert.
 - **A2 – `alert-service` is down:** the alert waits in the topic `alerts`, no alert is lost.
 
-## UC2 – Screen night (steps 18–39)
+## UC2 – Screen night (steps 18–38)
 1. **18:** the analysis (consumer group `apnea-detector`) decides from the carbon mode and the time until 08:00: accurate model, fast model or pause (ADR 0003).
 2. **19–21 (`low_carbon`):** it reads the minute, computes the features (`NightFeatures`, only past data) and classifies the minute with the newest approved accurate model (UC7). It sends one `apnea-events` message per minute.
 3. **26:** at the last minute (`is_last`) it adds `kwh` and `gco2` of the whole night (CPU time × `CPU_WATTS` × carbon intensity of the region).
@@ -47,8 +47,7 @@ The `apnea-detector` reads `carbon-signal` and keeps the newest carbon mode and 
 5. **29–30:** after the last minute it checks that the night is not already in `results` (Kafka can deliver twice).
 6. **31:** it calculates **AHI** = minutes with an event / hours of recording, the severity (normal < 5 · mild 5–15 · moderate 15–30 · severe ≥ 30) and `deadline_met` (before 08:00).
 7. **32–34:** it asks the local LLM (Ollama, `/api/generate`) for a short summary for the doctor and estimates its `llm_gco2`.
-8. **37–38:** it saves the result in `results`.
-9. **39:** it sends `night-results`. The doctor reviews the result in UC4.
+8. **37–38:** it saves the result in `results`. The doctor-dashboard reads it from there (UC4).
 
 **Alternative flows**
 - **A1 – `high_carbon`, 08:00 is far (step 22):** the detector pauses its consumer; the minutes wait in Kafka until `low_carbon` or until 08:00 is close.

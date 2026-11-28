@@ -1,0 +1,68 @@
+@startuml AB_component-monitoring
+skinparam legend {
+  BackgroundColor #F7F8FA
+  BorderColor #D5D9DE
+  FontColor #333333
+  FontSize 11
+}
+skinparam dpi 200
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam nodesep 90
+skinparam linetype polyline
+skinparam ranksep 70
+skinparam ArrowColor #444444
+skinparam ArrowFontSize 7
+skinparam ArrowFontColor #555555
+skinparam component {
+  BorderColor #444444
+  BackgroundColor #FFFFFF
+  StereotypeFontSize 11
+}
+skinparam rectangle {
+  BorderColor #444444
+  BackgroundColor #FFFFFF
+  StereotypeFontSize 11
+  RoundCorner 0
+}
+title Component diagram – monitoring (UC6)
+
+legend bottom left
+  |= Colour |= Meaning |
+  |<#DBEAFE> | component of Barbara |
+  |<#EDE9FE> | component of Aliénor |
+  |<#FEF3C7> | monitoring component |
+  Ball (lollipop) = **provided** interface; half circle (socket) = **required** interface.
+  /metrics ports: apnea-detector 8000, ahi-triage 8001, alert-check 8002, alert-service 8003,
+  carbon-scheduler 8004, device-simulator 8005, Kafka exporter 9308 (consumer lag, ADR 0006).
+endlegend
+
+component "carbon-scheduler" as SCH #EDE9FE
+component "alert-check" as ACK #EDE9FE
+component "apnea-detector" as DET #DBEAFE
+component "alert-service" as ASV #EDE9FE
+component "ahi-triage" as TRI #DBEAFE
+component "device-simulator" as SIM #EDE9FE
+component "Kafka exporter" as KE <<monitoring>> #FEF3C7
+component "Prometheus" as PROM <<monitoring>> #FEF3C7
+component "Grafana" as GRAF <<monitoring>> #FEF3C7
+
+() "                          /metrics (HTTP)" as I_MET
+() "PromQL API" as I_PROM
+
+' the services provide /metrics from above; Prometheus and Grafana reach their interface sideways,
+' so no socket or line covers the name of an interface
+SCH -down- I_MET
+ACK -down- I_MET
+DET -down- I_MET
+ASV -down- I_MET
+TRI -down- I_MET
+SIM -down- I_MET
+KE -down- I_MET
+
+' Prometheus requires /metrics and provides PromQL, Grafana requires that
+PROM -up-( I_MET
+PROM -down- I_PROM
+GRAF -left-( I_PROM
+@enduml

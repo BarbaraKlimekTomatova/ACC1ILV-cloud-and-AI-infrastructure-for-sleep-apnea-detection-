@@ -8,13 +8,14 @@ Plain YAML, one file per service, applied with `kubectl apply -f`. Locally on ki
 | `apnea-config.yaml` | ConfigMap `apnea-config` (Kafka address, deadline, demo clock), Secret `apnea-db` (one DB URL per service, ADR 0007), Secret `llm-api` (empty for now) | Barbara |
 | `apnea-detector.yaml` | Deployment, Service (`/metrics` 8000), HPA 1–3 pods on CPU 70 %, preferred node region for the carbon-scheduler (ADR 0003, 0004) | Barbara |
 | `ahi-triage.yaml` | Deployment with exactly 1 pod (open nights are in memory), Service (`/metrics` 8001) | Barbara |
-| `model-trainer.yaml` | CronJob Sunday 02:00 Europe/Vienna, `concurrencyPolicy: Forbid`, PVC `models` for the trained files (ADR 0005) | Barbara |
-| `apps.sh` | Barbara's part on kind, after the base: trains `models/model.joblib` if missing, builds and loads the images of all services, installs metrics-server (for the HPA), applies `k8s/*.yaml`, waits for the rollouts | Barbara |
+| `doctor-dashboard.yaml` | Deployment + Service (Streamlit 8501; `kubectl port-forward service/doctor-dashboard 8501:8501`), DB user `doctor_dashboard` | Barbara |
+| `model-trainer.yaml` | suspended CronJob = template of the training Job, started by the carbon-scheduler in a low-carbon window; `concurrencyPolicy: Forbid`, PVC `models` for the trained files (ADR 0005) | Barbara |
+| `apps.sh` | Barbara's part on kind, after the base: trains `models/model.joblib` if it is missing or not the start model `accurate-v0`, builds and loads the images of all services, installs metrics-server (for the HPA), applies `k8s/*.yaml`, waits for the rollouts | Barbara |
 | `e2e.sh` | end-to-end check: device-simulator Job (burst) → apnea-detector → ahi-triage → table `results`; checks the Kafka offsets, `raw_nights`, `results` and `/metrics`, fails when a step is missing. The workflow `k8s-e2e` runs base + `apps.sh` + `e2e.sh` on kind | Barbara |
 | `kind/cluster.yaml` | kind cluster `apnea`: 1 control plane + 3 workers with the label `region` = AT / NO / PL (ADR 0004) | Aliénor |
 | `base/install.sh` | installs the K8s base in this order: region labels (if missing), Strimzi operator, ConfigMap `db-init` from `db/init/`, PostgreSQL, Kafka, topics; waits until each is ready | Aliénor |
 | `base/kafka.yaml` | Strimzi Kafka cluster `apnea` (KRaft, 1 node = broker + controller, API `kafka.strimzi.io/v1`), Topic Operator | Aliénor |
-| `base/kafka-topics.yaml` | the 5 KafkaTopic resources: `raw-signals` (3 partitions), `alerts`, `apnea-events`, `night-results`, `carbon-signal` | Aliénor |
+| `base/kafka-topics.yaml` | the 4 KafkaTopic resources: `raw-signals` (3 partitions), `alerts`, `apnea-events`, `carbon-signal` | Aliénor |
 | `base/postgres.yaml` | PostgreSQL 16 StatefulSet + Service `postgres:5432`, `db/init/*.sql` mounted from the ConfigMap `db-init` | Aliénor |
 | `jobs/device-simulator.yaml` | Job: sends the 5 demo nights once (UC1). In its own folder so `kubectl apply -f k8s/` does not start it | Aliénor |
 | `alert-check.yaml` | Deployment + Service (`/metrics` 8002): own consumer group, never paused, no node affinity and no HPA (ADR 0002) | Aliénor |

@@ -1,12 +1,14 @@
 # apnea-detector
 
-UC2 (screen night), UC3 (alert check) and UC5 (carbon-aware). Owner: Barbara.
+UC2 (screen night) and UC5 (carbon-aware). Owner: Barbara.
+
+Urgent alerts (UC3) are not sent by the detector: only `alert-check` sends to `alerts` (ADR 0002).
 
 Everything is in `detector.py`, start with `python services/apnea-detector/detector.py`:
 
-1. the logic (alert check, carbon rule, demo clock, models, analysis), no Kafka and no database,
+1. the logic (carbon rule, demo clock, models, analysis), no Kafka and no database,
    so the tests run without them
-2. Kafka (three loops), the table `raw_nights`, Prometheus metrics and the start
+2. Kafka (three loops), the model loop (`model_versions`), the table `raw_nights`, Prometheus metrics and the start
 
 **Python 3.12, 3.13 or 3.14** (Docker and CI use 3.12). Not 3.11 (numpy 2.5 needs 3.12+) and not
 3.15 (confluent-kafka has no wheel for it yet).
@@ -15,8 +17,9 @@ Everything is in `detector.py`, start with `python services/apnea-detector/detec
 
 | Loop | Consumer group | Paused? | Does |
 |---|---|---|---|
-| alerts | `apnea-alerts` | never (ADR 0002) | creates the `raw_nights` row at minute 0, SpO₂ < 80 % → `alerts`, saves every minute |
+| store | `apnea-raw-store` | never (ADR 0002) | creates the `raw_nights` row at minute 0 (alert-service needs it), then saves every minute |
 | carbon | – | – | reads the newest `carbon-signal` |
+| model | – (PostgreSQL) | – | every `MODEL_CHECK_S`: newest `approved` model in `model_versions` → used for the next minutes |
 | analysis | `apnea-detector` | yes (ADR 0003) | `NightFeatures` + model → one `apnea-events` per minute |
 
 | carbon mode | time (Europe/Vienna) | analysis | `event` |
@@ -65,19 +68,21 @@ Start the cluster and deploy: [k8s/README.md](../../k8s/README.md).
 | `KAFKA_BOOTSTRAP` | `localhost:9092` (`kafka:29092` in Docker and Kubernetes) |
 | `DATABASE_URL` | `postgresql://apnea_detector:dev_apnea_detector@localhost:5432/sleep_apnea` |
 | `USE_DB` | `1` (`0` = no `raw_nights`) |
-| `MODEL_PATH` | `models/model.joblib` (the accurate model from model-trainer) |
+| `MODEL_PATH` | `models/model.joblib` (built into the image, used until an approved model is in `model_versions`) |
+| `MODEL_CHECK_S` | `300` (how often the model loop looks for a new approved model; `0` = never) |
 | `DEFAULT_CARBON_MODE` / `DEFAULT_CARBON_INTENSITY` | `low_carbon` / `300`, until the first `carbon-signal` |
 | `DEMO_TIME` | empty = real time |
 | `DEADLINE` / `DEADLINE_MARGIN_MIN` / `TZ_DEADLINE` | `08:00` / `120` / `Europe/Vienna` |
 | `NIGHT_START` | `20:00` (between 08:00 and this time a waiting night is late: fast model, no pause) |
 | `REGION` | region of the node (AT / NO / PL); empty = region of `carbon-signal` |
-| `ALERT_THRESHOLD` / `MIN_VALID_SPO2` | `80` / `50` (lower = sensor artefact) |
 | `CPU_WATTS` | `15` |
 | `METRICS_PORT` | `8000` (Prometheus `/metrics`) |
 
 ## Models
 
-- **accurate:** gradient boosting from model-trainer (`MODEL_PATH`), apnea / hypopnea / normal, F1 0.906.
+- **accurate:** gradient boosting from model-trainer, apnea / hypopnea / normal, F1 0.906. At the start
+  the file `MODEL_PATH` from the image; then the model loop takes the newest `approved` model from
+  `model_versions.artifact` (UC7 → UC2). A model with other features is refused, the old one stays.
 - **fast:** the rule `rule-v1` in [`services/common/fast_model.py`](../common/fast_model.py) (owner: Aliénor):
   an event when SpO₂ drops ≥ 3 % below the baseline in this or the previous minute. No training,
   F1 0.832 on the held-out nights (gate ≥ 0.80). Used in `high_carbon` close to 08:00.
@@ -91,7 +96,7 @@ Start the cluster and deploy: [k8s/README.md](../../k8s/README.md).
 | `detector_paused` | 1 while the analysis waits for low carbon |
 | `detector_carbon_intensity` | gCO₂/kWh of the newest `carbon-signal` |
 | `detector_gco2_total` | gCO₂ of the analysis (estimate) |
-| `detector_alerts_total` | alerts sent |
+| `detector_model_swaps_total` | new approved models taken from `model_versions` |
 
 ## Tests
 

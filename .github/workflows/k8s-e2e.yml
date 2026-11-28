@@ -37,7 +37,7 @@ jobs:
       - name: Train the accurate model (goes into the detector image)
         run: |
           pip install -r services/model-trainer/requirements.txt
-          python services/model-trainer/train.py --no-db --no-carbon --version "accurate-k8s-e2e-${{ github.run_number }}"
+          python services/model-trainer/train.py --no-db --no-carbon   # version accurate-v0, the start model (results FK)
       - uses: helm/kind-action@v1
         with:
           config: k8s/kind/cluster.yaml

@@ -1,9 +1,10 @@
-# The 5 topics of the system (same as kafka-init in docker-compose.yml, message shapes in
+# The 4 topics of the system (same as kafka-init in docker-compose.yml, message shapes in
 # kafka/schemas/). The Strimzi Topic Operator creates them in the Kafka cluster "apnea".
 # Check: kubectl get kafkatopic   (READY = True)
 #
 # Order = the way one night flows through the system (data/03_to_kafka_messages.py).
 # replicas: 1 because the cluster has 1 broker (k8s/base/kafka.yaml).
+# The result of a night is no topic: ahi-triage writes the table results, the dashboard reads it.
 # retention.ms = 7 days on every topic (doc/data-privacy.md): long enough for a night to wait for
 # low carbon and to replay a week, then the health data is deleted from Kafka.
 apiVersion: kafka.strimzi.io/v1
@@ -32,17 +33,6 @@ apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata:
   name: apnea-events               # apnea-detector -> ahi-triage
-  labels: {strimzi.io/cluster: apnea}
-spec:
-  partitions: 1
-  replicas: 1
-  config:
-    retention.ms: 604800000        # 7 days
----
-apiVersion: kafka.strimzi.io/v1
-kind: KafkaTopic
-metadata:
-  name: night-results              # ahi-triage -> doctor-dashboard
   labels: {strimzi.io/cluster: apnea}
 spec:
   partitions: 1

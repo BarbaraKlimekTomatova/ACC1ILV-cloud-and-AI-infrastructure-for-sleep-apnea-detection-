@@ -1,7 +1,11 @@
-"""Wait for a low-carbon window before training (UC7 step 2, alternative flow A2, ADR 0005).
+"""Check the carbon mode before training (UC7, alternative flow A2, ADR 0005).
 
-    python services/model-trainer/train.py --wait-low-carbon            # waits, then trains
-    WAIT_LOW_CARBON=1 MAX_WAIT_S=21600 python services/model-trainer/train.py
+    python services/model-trainer/train.py --wait-low-carbon            # checks / waits, then trains
+    WAIT_LOW_CARBON=1 MAX_WAIT_S=600 python services/model-trainer/train.py
+
+On Kubernetes the carbon-scheduler starts the training Job only in a low-carbon window (UC5),
+so the newest carbon-signal is already low_carbon and the training starts at once, in that region.
+For a Job started by hand at a dirty time, this check keeps the rule "train only when it is clean".
 
 How it works
   * The carbon-scheduler sends the carbon mode to the Kafka topic `carbon-signal`
@@ -11,7 +15,7 @@ How it works
   * The trainer starts at that newest message. `low_carbon` -> train now (in that region).
     `high_carbon` or an empty topic -> keep listening until a `low_carbon` message arrives.
   * If no low-carbon window comes within MAX_WAIT_S (A2), the trainer stops WITHOUT training
-    and without a model_versions row; the next CronJob run tries again.
+    and without a model_versions row; the carbon-scheduler starts a new Job in the next window.
 
 The trainer needs only the message format, not the carbon-scheduler itself: for a test,
 send a message by hand (see services/model-trainer/README.md).
@@ -28,7 +32,7 @@ from jsonschema import Draft202012Validator
 ROOT = Path(__file__).resolve().parents[2]
 TOPIC = "carbon-signal"
 DEFAULT_BOOTSTRAP = os.environ.get("KAFKA_BOOTSTRAP", "localhost:9092")   # kafka:29092 inside Docker
-DEFAULT_MAX_WAIT_S = float(os.environ.get("MAX_WAIT_S", 6 * 3600))      # CronJob 02:00 -> give up at 08:00
+DEFAULT_MAX_WAIT_S = float(os.environ.get("MAX_WAIT_S", 600))           # 10 min, then no training (A2)
 SCHEMA_DIR = Path(os.environ.get("SCHEMA_DIR", str(ROOT / "kafka" / "schemas")))
 SCHEMA = Draft202012Validator(json.loads((SCHEMA_DIR / "carbon-signal-value.schema.json").read_text()))
 

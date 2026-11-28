@@ -14,7 +14,7 @@ Use cases overview: [README](../../README.md#use-cases) · All sequence diagrams
 
 ## Main flow (step numbers of the diagram)
 1. **1–7:** every 15 s Prometheus reads `/metrics` and stores the time series:
-   - apnea-detector: `detector_minutes_total` (per model and event), `detector_confidence`, `detector_paused`, `detector_carbon_intensity`, `detector_gco2_total`
+   - apnea-detector: `detector_minutes_total` (per model and event), `detector_confidence`, `detector_paused`, `detector_carbon_intensity`, `detector_gco2_total`, `detector_model_swaps_total` (new approved models taken from `model_versions`)
    - ahi-triage: `triage_nights_total` (per severity), `triage_ahi`, `triage_open_nights`, `triage_deadline_missed_total`, `triage_llm_gco2_total`, `triage_llm_failed_total`
    - Kafka exporter: consumer lag per group = minutes waiting in Kafka
    - alert-check, alert-service and carbon-scheduler in the same way (note in the diagram)

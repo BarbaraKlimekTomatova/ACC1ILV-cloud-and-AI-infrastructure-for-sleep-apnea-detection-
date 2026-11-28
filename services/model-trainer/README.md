@@ -2,14 +2,20 @@
 
 UC7 ([Retrain model](../../diagrams/sequences/B_UC7-retrain-model.md)),
 [ADR 0005](../../ADR/0005-model-lifecycle-carbon-aware-retraining.md). Owner: Barbara.
-Runs as a Kubernetes CronJob (Sunday 02:00), not as a long-running service.
+Runs as a Kubernetes Job, not as a long-running service. The carbon-scheduler starts it in a
+low-carbon window (UC5), from the suspended CronJob `model-trainer`.
 
 ```
-data/clean/ ──► train.py ──► models/model.joblib + model_versions (status pending)
+data/clean/ ──► train.py ──► models/model.joblib + model_versions (status pending, model in `artifact`)
                                    │
                                    ▼
                                gate.py ──► approved (F1 ≥ 0.80) / rejected
+                                   │
+                                   ▼
+              apnea-detector takes the newest approved model (within MODEL_CHECK_S)
 ```
+
+The Job runs `train.py` and then `gate.py`, so a new model reaches the detector without a new image (ADR 0013).
 
 - **`train.py`** builds the per-minute features with `services/common/features.py` (the same
   code the live `apnea-detector` runs), trains the `accurate` model (the fast model is a rule, `services/common/fast_model.py`),
@@ -18,9 +24,10 @@ data/clean/ ──► train.py ──► models/model.joblib + model_versions (s
   inserts one `model_versions` row with `status = pending` (DB user `model_trainer`).
 - **`gate.py`** is the F1 gate (UC7 steps 6–7, A1). A version is approved only if its F1 is
   at least the threshold (default `0.80`, `F1_THRESHOLD`) and not worse than the version in use.
-- **`carbon_wait.py`** waits for `low_carbon` on the Kafka topic `carbon-signal` before training
-  (UC7 step 2). It starts at the newest message (= the mode right now) and listens for new ones.
-  No `low_carbon` within `MAX_WAIT_S` → no training, no `model_versions` row, exit 0 (A2).
+- **`carbon_wait.py`** checks the carbon mode on the Kafka topic `carbon-signal` before training.
+  It starts at the newest message (= the mode right now) and listens for new ones. A Job started by
+  the carbon-scheduler finds `low_carbon` at once; a Job started by hand at a dirty time waits.
+  No `low_carbon` within `MAX_WAIT_S` (10 min) → no training, no `model_versions` row, exit 0 (A2).
   The region of the `low_carbon` message is stored as `model_versions.region`.
 
 ### Try the low-carbon wait by hand
@@ -61,9 +68,12 @@ docker run --rm -v "$PWD/models:/app/models" --entrypoint python model-trainer s
 
 ## Kubernetes (kind)
 
-[`k8s/model-trainer.yaml`](../../k8s/model-trainer.yaml): CronJob every Sunday 02:00 Europe/Vienna
-(`TRIGGERED_BY=schedule`), never two trainings at once, 1 retry. The trained files go to the
-PersistentVolumeClaim `models`. Image `model-trainer:dev`, loaded with `kind load docker-image`.
+[`k8s/model-trainer.yaml`](../../k8s/model-trainer.yaml): a **suspended** CronJob = the template of the
+training Job (`TRIGGERED_BY=schedule`). Kubernetes never starts it by the clock: the carbon-scheduler
+creates a Job from it when the electricity is `low_carbon` and the newest model is older than 7 days
+(UC5, ADR 0005). Never two trainings at once, 1 retry. The Job runs `train.py` and then
+`gate.py`; the model file goes into `model_versions.artifact` (and as a file to the
+PersistentVolumeClaim `models`, `artifact_path`). Image `model-trainer:dev`, loaded with `kind load docker-image`.
 Start a training by hand:
 
 ```
@@ -104,7 +114,7 @@ In GitHub Actions `gate.py` also writes `status`, `version` and `f1` to `$GITHUB
 | `REGION` | `AT` (CodeCarbon grid: `AT`, `NO`, `PL`) |
 | `TRIGGERED_BY` | `manual` (`schedule`, `drift`) |
 | `F1_THRESHOLD` | `0.80` |
-| `WAIT_LOW_CARBON` / `MAX_WAIT_S` | off (`1` in the CronJob) / `21600` (6 h) |
+| `WAIT_LOW_CARBON` / `MAX_WAIT_S` | off (`1` in the CronJob) / `600` (10 min) |
 | `KAFKA_BOOTSTRAP` | `localhost:9092` (`kafka:29092` in Docker and Kubernetes) |
 
 ## Tests

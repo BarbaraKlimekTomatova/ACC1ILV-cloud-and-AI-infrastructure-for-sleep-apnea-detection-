@@ -1,0 +1,30 @@
+# kafka-messages CI: the message builders in data/03_to_kafka_messages.py and the examples in
+# kafka/examples/ must be valid against kafka/schemas/ (tests/data). Owner: Aliénor.
+name: kafka-messages
+
+on:
+  push:
+    paths:
+      - "data/03_to_kafka_messages.py"
+      - "kafka/**"
+      - "tests/data/**"
+      - ".github/workflows/kafka-messages.yml"
+  pull_request:
+    paths:
+      - "data/03_to_kafka_messages.py"
+      - "kafka/**"
+      - "tests/data/**"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install numpy==2.5.4 jsonschema==4.26.0 pytest==8.3.4
+      - name: Tests
+        run: pytest tests/data

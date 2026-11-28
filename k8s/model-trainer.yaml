@@ -1,13 +1,18 @@
 # model-trainer (UC7, ADR 0005). Owner: Barbara.
-# CronJob: every Sunday 02:00 (Vienna) train the accurate model and insert a model_versions row
-# (status pending). The F1 gate decides approved / rejected.
+# The CronJob is only the template of the training Job: it is suspended, so Kubernetes never starts
+# it by the clock. The carbon-scheduler creates a Job from it when the electricity is low_carbon and
+# the newest model is older than 7 days (UC5, ADR 0005). The Job trains the accurate model and
+# inserts a model_versions row (status pending, with the model file in `artifact`). Then the F1 gate
+# in the same Job sets approved / rejected; the apnea-detector takes the newest approved model
+# within MODEL_CHECK_S (300 s), without a new image.
 # Start a run by hand:  kubectl create job --from=cronjob/model-trainer model-trainer-manual
 apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: model-trainer
 spec:
-  schedule: "0 2 * * 0"
+  suspend: true                      # started by the carbon-scheduler, not by the clock
+  schedule: "0 2 * * 0"              # required by Kubernetes, not used while suspended
   timeZone: "Europe/Vienna"
   concurrencyPolicy: Forbid          # never two trainings at the same time
   successfulJobsHistoryLimit: 2
@@ -25,6 +30,8 @@ spec:
             - name: model-trainer
               image: model-trainer:dev
               imagePullPolicy: IfNotPresent
+              # train, then the F1 gate; "rejected" (exit 1) or "nothing to check" (exit 2) is not a failed Job
+              command: ["sh", "-c", "python services/model-trainer/train.py || exit 1; python services/model-trainer/gate.py || true"]
               envFrom:
                 - configMapRef: {name: apnea-config}     # KAFKA_BOOTSTRAP for carbon_wait.py
               env:
@@ -33,12 +40,12 @@ spec:
                     secretKeyRef: {name: apnea-db, key: model-trainer}
                 - name: TRIGGERED_BY
                   value: schedule
-                - name: REGION                     # replaced by the region of the low_carbon signal
+                - name: REGION                     # replaced by the region of the newest carbon-signal
                   value: AT
-                - name: WAIT_LOW_CARBON              # UC7 step 2: train only in a low-carbon window
+                - name: WAIT_LOW_CARBON              # check the newest carbon-signal before training
                   value: "1"
-                - name: MAX_WAIT_S                   # 02:00 + 6 h: no window by 08:00 -> no training (A2)
-                  value: "21600"
+                - name: MAX_WAIT_S                   # started in a low-carbon window: low_carbon comes at once;
+                  value: "600"                       # not low_carbon within 10 min -> no training (A2)
               resources:
                 requests: {cpu: 500m, memory: 512Mi}
                 limits: {cpu: "2", memory: 2Gi}

@@ -1,8 +1,8 @@
 # ADR 0010: How we measure CO₂
 
-- **Status:** Accepted
-- **Date:** 28.11.2026
-- **Use cases:** UC2, UC5, UC6, UC7
+## Status
+
+Accepted
 
 ## Context
 "Measured footprint" is one of our non-functional requirements and 10 % of the grade. We need a number in

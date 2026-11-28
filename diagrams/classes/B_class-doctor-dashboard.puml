@@ -1,0 +1,54 @@
+@startuml
+skinparam dpi 200
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam linetype ortho
+skinparam nodesep 70
+skinparam ranksep 80
+skinparam classAttributeIconSize 0
+skinparam ArrowColor #444444
+skinparam class {
+  BorderColor #444444
+  BackgroundColor #DBEAFE
+  StereotypeFontSize 11
+}
+skinparam package {
+  BorderColor #999999
+  FontStyle bold
+}
+hide circle
+hide empty members
+set separator none
+title doctor-dashboard – class diagram
+
+package "services/doctor-dashboard/dashboard.py" {
+  class dashboard <<module>> {
+    + SEVERITIES : tuple
+    + severity_rank(severity) : int
+    + final_severity(row) : str
+    + sort_patients(rows) : list
+    + decision_row(result_id, doctor, action, corrected_severity, comment) : dict
+    + spo2_per_minute(spo2) : list
+    + main()
+  }
+  class Database {
+    - conn : Connection
+    + rows(sql, *args) : list
+    + patients() : list
+    + report(result_id) : dict
+    + save(row) : int
+  }
+}
+
+package "Streamlit" {
+  class streamlit <<library>> #FFFFFF
+}
+
+dashboard ..> Database : <<use>>
+dashboard ..> streamlit : <<use>> (page, charts, form)
+note bottom of Database
+  reads patients, results, raw_nights, alerts, decisions;
+  writes only decisions (DB user doctor_dashboard, ADR 0007)
+end note
+@enduml

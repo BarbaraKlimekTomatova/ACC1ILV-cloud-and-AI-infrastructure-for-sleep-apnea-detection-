@@ -1,8 +1,8 @@
 # ADR 0008: One feature code for training and live analysis
 
-- **Status:** Accepted
-- **Date:** 22.11.2026
-- **Use cases:** UC2, UC7
+## Status
+
+Accepted
 
 ## Context
 The model is trained by the model-trainer on whole nights from files, but used by the apnea-detector on one

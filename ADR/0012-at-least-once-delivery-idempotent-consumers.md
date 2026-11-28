@@ -1,8 +1,8 @@
 # ADR 0012: At-least-once delivery and idempotent consumers
 
-- **Status:** Accepted
-- **Date:** 28.11.2026
-- **Use cases:** UC1, UC2, UC3 (NFR: no data loss)
+## Status
+
+Accepted
 
 ## Context
 A night must not be lost when a service or a Kafka broker stops, and an alert must never be lost.

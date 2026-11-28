@@ -1,7 +1,7 @@
 """K8s base: the manifests fit together (no cluster needed).
 
 Checks the addresses in k8s/apnea-config.yaml against the Kafka / PostgreSQL of k8s/base/,
-the 5 topics against docker-compose.yml and kafka/schemas/, the region labels, and that the
+the 4 topics against docker-compose.yml and kafka/schemas/, the region labels, and that the
 device-simulator image is built from git only.
 """
 
@@ -15,7 +15,7 @@ yaml = pytest.importorskip("yaml")
 
 ROOT = Path(__file__).resolve().parents[2]
 K8S = ROOT / "k8s"
-TOPICS = {"raw-signals", "apnea-events", "night-results", "alerts", "carbon-signal"}
+TOPICS = {"raw-signals", "apnea-events", "alerts", "carbon-signal"}
 
 
 def docs(path):
@@ -193,11 +193,16 @@ def test_prometheus_scrapes_the_metrics_port():
     assert job["metadata"]["annotations"]["prometheus.io/port"] == "8005"
 
 
-def test_carbon_scheduler_may_only_patch_the_detector():
+def test_carbon_scheduler_may_only_patch_the_detector_and_start_training():
     docs_ = docs(K8S / "carbon-scheduler.yaml")
     role = next(d for d in docs_ if d["kind"] == "Role")
     for rule in role["rules"]:
-        assert rule["resourceNames"] == ["apnea-detector"] and set(rule["verbs"]) <= {"get", "patch"}
+        if rule["resources"] == ["jobs"]:                       # start the training Job (ADR 0005)
+            assert rule["apiGroups"] == ["batch"] and set(rule["verbs"]) <= {"create", "list"}
+        elif rule["resources"] == ["cronjobs"]:
+            assert rule["resourceNames"] == ["model-trainer"] and rule["verbs"] == ["get"]
+        else:
+            assert rule["resourceNames"] == ["apnea-detector"] and set(rule["verbs"]) <= {"get", "patch"}
     binding = next(d for d in docs_ if d["kind"] == "RoleBinding")
     sa = deployment("carbon-scheduler")["spec"]["template"]["spec"]["serviceAccountName"]
     assert binding["subjects"][0]["name"] == sa and binding["roleRef"]["name"] == role["metadata"]["name"]
@@ -262,3 +267,17 @@ def test_prometheus_keeps_a_week_for_the_drift_rules():
     args = " ".join(dep["spec"]["template"]["spec"]["containers"][0]["args"])
     days = int(re.search(r"retention.time=(\d+)d", args).group(1))
     assert days > 7                                            # rules use "offset 1w"
+
+
+# ---------------------------------------------------------------- doctor-dashboard (UC4)
+def test_dashboard_image_port_secret_and_apps():
+    c = container("doctor-dashboard")
+    assert c["image"] == "doctor-dashboard:dev" and c["ports"][0]["containerPort"] == 8501
+    ref = c["env"][0]["valueFrom"]["secretKeyRef"]
+    secret = find(K8S / "apnea-config.yaml", "Secret", "apnea-db")[0]["stringData"]
+    assert ref == {"name": "apnea-db", "key": "doctor-dashboard"}
+    assert secret["doctor-dashboard"].startswith("postgresql://doctor_dashboard:")   # writes only decisions
+    assert "8501" in (ROOT / "services" / "doctor-dashboard" / "Dockerfile").read_text()
+    apps = (K8S / "apps.sh").read_text()
+    assert "doctor-dashboard" in apps.split("IMAGES=")[1].split("\n")[0]
+    assert "doctor-dashboard" in apps.split("DEPLOYMENTS=")[1].split("\n")[0]

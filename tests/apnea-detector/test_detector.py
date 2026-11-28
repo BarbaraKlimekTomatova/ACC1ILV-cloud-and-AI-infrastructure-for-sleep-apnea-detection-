@@ -1,6 +1,8 @@
-"""apnea-detector tests in one file: alert check, carbon rule with the demo clock, analysis,
-the alert loop, and raw_nights with a real PostgreSQL (optional). No Kafka needed."""
+"""apnea-detector tests in one file: carbon rule with the demo clock, analysis,
+the store loop, and raw_nights with a real PostgreSQL (optional). No Kafka needed.
+Urgent alerts are tested in tests/alert-check (only alert-check sends them, ADR 0002)."""
 
+import io
 import json
 import os
 import sys
@@ -9,6 +11,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import joblib
 import numpy as np
 import pytest
 from jsonschema import Draft202012Validator
@@ -69,20 +72,10 @@ def at(h, m=0):
     return datetime(2026, 11, 21, h, m, tzinfo=VIE)
 
 
-# ---------------------------------------------------------------- alert check
-def test_alert_below_80(errors):
-    raw = raw_minute(8, spo2=95.0, patient_id="P05", night_id="ucddb025")
-    raw["spo2"][10] = 76.0
-    alert = D.alert_for(raw)
-    assert alert["spo2_min"] == 76.0 and alert["minute"] == 8
-    assert errors("alerts", alert) == []
-
-
-def test_no_alert_at_80_or_for_dropouts_and_artefacts():
-    assert D.alert_for(raw_minute(3, spo2=80.0)) is None
-    raw = raw_minute(3, spo2=95.0)
-    raw["spo2"][0], raw["spo2"][1] = None, 0.0          # drop-out, finger clip off
-    assert D.alert_for(raw) is None
+# ---------------------------------------------------------------- no alerts in the detector
+def test_detector_sends_no_alerts():
+    """ADR 0002: one alert path only, alert-check. The detector has no alert code any more."""
+    assert not hasattr(D, "alert_for") and not hasattr(D, "alert_loop")
 
 
 # ---------------------------------------------------------------- carbon rule
@@ -168,20 +161,11 @@ def test_without_fast_model_accurate_is_used():
     assert a.process(raw_minute(0), D.FAST, HIGH)["model"] == "accurate"
 
 
-# ---------------------------------------------------------------- alert loop (fake Kafka + database)
+# ---------------------------------------------------------------- store loop (fake database)
 class Log:
     def __init__(self):
-        self.steps, self.sent = [], []
+        self.steps = []
 
-    # producer
-    def produce(self, topic, key, value):
-        self.steps.append("alert")
-        self.sent.append((topic, key, json.loads(value)))
-
-    def flush(self, *_):
-        pass
-
-    # database
     def ensure_night(self, *a):
         self.steps.append("row")
 
@@ -189,25 +173,67 @@ class Log:
         self.steps.append("minute")
 
 
-def test_row_first_then_alert_then_minute():
-    """alerts.night_id points to raw_nights: the row must exist before the alert goes out."""
+def test_row_first_then_minute():
+    """alerts.night_id points to raw_nights: the row is created before the minute is added."""
     log = Log()
-    D.handle_alert_minute(raw_minute(8, spo2=76.0, patient_id="P05"), log, log)
-    assert log.steps == ["row", "alert", "minute"]
-    assert log.sent[0][:2] == ("alerts", "P05")
+    D.store_minute(raw_minute(8, spo2=76.0, patient_id="P05"), log)
+    assert log.steps == ["row", "minute"]
 
 
-def test_alert_goes_out_when_db_is_down():
+def test_store_loop_survives_db_down():
     class Down(Log):
         def ensure_night(self, *a):
             raise ConnectionError
 
-        def append_minute(self, raw):
-            raise ConnectionError
-
     log = Down()
-    D.handle_alert_minute(raw_minute(1, spo2=70.0), log, log)
-    assert log.steps == ["alert"]
+    D.store_minute(raw_minute(1), log)          # logged, no exception
+    assert log.steps == []
+
+
+# ---------------------------------------------------------------- model loop (fake database)
+class ModelDB:
+    """Answers NEWEST_APPROVED_SQL with one row (version, .joblib bytes) or None."""
+    def __init__(self, row=None, fail=False):
+        self.row, self.fail = row, fail
+
+    def execute(self, sql):
+        if self.fail:
+            raise ConnectionError
+        assert "status = 'approved'" in sql
+        return self
+
+    def fetchone(self):
+        return self.row
+
+
+def joblib_bytes(bundle):
+    buf = io.BytesIO()
+    joblib.dump(bundle, buf)
+    return buf.getvalue()
+
+
+def test_new_approved_model_is_used():
+    """UC7 -> UC2: the model the trainer approved replaces the one built into the image."""
+    a = D.Analyzer(D.Model(fake_bundle("accurate-v1"), D.ACCURATE))
+    db = ModelDB(("accurate-v2", joblib_bytes(fake_bundle("accurate-v2"))))
+    assert D.swap_model(a, db)
+    assert a.process(raw_minute(0), D.ACCURATE, LOW)["model_version"] == "accurate-v2"
+
+
+def test_same_version_or_db_down_keeps_the_model():
+    a = D.Analyzer(D.Model(fake_bundle("accurate-v2"), D.ACCURATE))
+    assert not D.swap_model(a, ModelDB(("accurate-v2", b"not read")))
+    assert not D.swap_model(a, ModelDB(None))
+    assert not D.swap_model(a, ModelDB(fail=True))
+    assert a.models[D.ACCURATE].version == "accurate-v2"
+
+
+def test_model_with_other_features_is_refused():
+    bad = fake_bundle("accurate-v3")
+    bad["features"] = bad["features"][::-1]
+    a = D.Analyzer(D.Model(fake_bundle("accurate-v2"), D.ACCURATE))
+    assert not D.swap_model(a, ModelDB(("accurate-v3", joblib_bytes(bad))))
+    assert a.models[D.ACCURATE].version == "accurate-v2"
 
 
 # ---------------------------------------------------------------- raw_nights (real PostgreSQL)

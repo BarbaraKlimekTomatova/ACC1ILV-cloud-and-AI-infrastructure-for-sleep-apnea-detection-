@@ -41,8 +41,8 @@ step "services are running"
 kubectl rollout status deployment/apnea-detector --timeout=2m
 kubectl rollout status deployment/ahi-triage --timeout=2m
 
-raw0=$(offsets raw-signals); events0=$(offsets apnea-events); results0=$(offsets night-results)
-echo "before: raw-signals $raw0, apnea-events $events0, night-results $results0"
+raw0=$(offsets raw-signals); events0=$(offsets apnea-events)
+echo "before: raw-signals $raw0, apnea-events $events0"
 
 step "device-simulator Job (BURST=$BURST)"
 t0=$(date +%s)
@@ -76,7 +76,6 @@ while :; do
   [ "$(date +%s)" -lt "$end" ] || fail "only $n of 5 nights in results"
   sleep 10
 done
-echo "night-results: $(( $(offsets night-results) - results0 )) new messages (0 when the nights were saved before)"
 
 step "results (table results)"
 kubectl exec postgres-0 -- psql -U postgres -d sleep_apnea -c \

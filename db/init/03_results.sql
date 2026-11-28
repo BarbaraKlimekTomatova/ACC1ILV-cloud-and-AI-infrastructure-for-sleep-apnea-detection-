@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS results (
 
     -- which model ran and how
     model          TEXT CHECK (model IN ('fast', 'accurate')),
-    model_version  TEXT,                                        -- same text as model_versions.version
+    model_version  TEXT,                                        -- FK to model_versions.version (added in 04_model_versions.sql)
     carbon_mode    TEXT CHECK (carbon_mode IN ('low_carbon', 'high_carbon')),
     region         TEXT CHECK (region IN ('AT', 'NO', 'PL')),
 
