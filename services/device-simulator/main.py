@@ -22,6 +22,9 @@ The file has two halves:
   2. Kafka and the start
 
 Each message is checked against kafka/schemas/raw-signals-value.schema.json before it is sent (ADR 0026).
+Prometheus /metrics on METRICS_PORT (8005, 0 = off; not in --dry-run): messages sent, invalid,
+confirmed and failed by Kafka, the current night-minute (UC6 system health). A Job ends right
+after the last message, so METRICS_LINGER_S keeps /metrics up a little longer for the last scrape.
 Settings: command line or environment variables, see README.md.
 """
 
@@ -46,6 +49,8 @@ KAFKA = env("KAFKA_BOOTSTRAP", "localhost:9092")                     # kafka:290
 TOPIC = env("TOPIC", "raw-signals")
 MESSAGES_DIR = Path(env("MESSAGES_DIR", str(ROOT / "kafka" / "messages" / "raw-signals")))
 SCHEMA_DIR = Path(env("SCHEMA_DIR", str(ROOT / "kafka" / "schemas")))
+METRICS_PORT = int(env("METRICS_PORT", "8005"))                     # 0 = no /metrics
+METRICS_LINGER_S = float(env("METRICS_LINGER_S", "0"))              # keep /metrics up after the end
 
 # the 5 demo nights = demo patients P01-P05 (db/init/09_insert_demo_patients.sql)
 DEMO_NIGHTS = ["ucddb018", "ucddb017", "ucddb013", "ucddb010", "ucddb025"]
@@ -134,10 +139,11 @@ def load_schema(schema_dir=SCHEMA_DIR):
 
 
 def run(producer, nights, speed, keep_time=False, schema=None,
-        clock=time.monotonic, sleep=time.sleep, topic=TOPIC):
+        clock=time.monotonic, sleep=time.sleep, topic=TOPIC, metrics=None):
     """Send the nights to Kafka. Returns {"sent": n, "invalid": n}.
 
     producer  anything with produce(topic, key=, value=) and poll(timeout)
+    metrics   optional dict of Prometheus metrics (see make_metrics), None in the tests
     """
     schema = schema or load_schema()
     sent = invalid = 0
@@ -152,17 +158,23 @@ def run(producer, nights, speed, keep_time=False, schema=None,
             if pause:
                 sleep(pause)
             last_step = step
+            if metrics:
+                metrics["minute"].set(step)
             if step % 60 == 0:
                 log.info("night-minute %s, %s messages sent", step, sent)
         message = prepare(message, keep_time)
         errors = sorted(schema.iter_errors(message), key=str)
         if errors:                                   # never send a bad message (ADR 0026)
             invalid += 1
+            if metrics:
+                metrics["invalid"].inc()
             log.error("invalid message %s minute %s: %s", message.get("night_id"),
                       message.get("minute"), errors[0].message[:200])
             continue
         send(producer, topic, message)
         sent += 1
+        if metrics:
+            metrics["sent"].inc()
     return {"sent": sent, "invalid": invalid}
 
 
@@ -197,15 +209,34 @@ class DryRunProducer:
 class Delivery:
     """Counts what Kafka confirmed."""
 
-    def __init__(self):
+    def __init__(self, metrics=None):
         self.ok = self.failed = 0
+        self.metrics = metrics
 
     def __call__(self, err, msg):
         if err is not None:
             self.failed += 1
             log.error("delivery failed: %s", err)
+            if self.metrics:
+                self.metrics["failed"].inc()
         else:
             self.ok += 1
+            if self.metrics:
+                self.metrics["confirmed"].inc()
+
+
+def make_metrics(port=METRICS_PORT):
+    """Prometheus metrics on :port/metrics (UC6). None when port is 0."""
+    if not port:
+        return None
+    from prometheus_client import Counter, Gauge, start_http_server
+    start_http_server(port)
+    return {"sent": Counter("simulator_messages_sent_total", "raw-signals messages handed to Kafka"),
+            "invalid": Counter("simulator_messages_invalid_total", "messages not sent: schema error"),
+            "confirmed": Counter("simulator_messages_confirmed_total", "messages Kafka confirmed"),
+            "failed": Counter("simulator_messages_failed_total", "messages Kafka did not take"),
+            "minute": Gauge("simulator_night_minute", "night-minute being sent now (0, 1, ...)"),
+            "nights": Gauge("simulator_nights", "nights sent side by side in this run")}
 
 
 def kafka_producer(delivery):
@@ -256,15 +287,21 @@ def main(argv=None):
     log.info("%s nights, %s messages, %s, %s -> %s (%s)", len(nights), total, mode, duration,
              TOPIC, "dry run" if args.dry_run else KAFKA)
 
-    delivery = Delivery()
+    metrics = None if args.dry_run else make_metrics()
+    if metrics:
+        metrics["nights"].set(len(nights))
+    delivery = Delivery(metrics)
     producer = DryRunProducer() if args.dry_run else kafka_producer(delivery)
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda *_: stop.set())
 
-    result = run(producer, nights, args.speed, args.keep_time)
+    result = run(producer, nights, args.speed, args.keep_time, metrics=metrics)
     left = producer.flush(30)
     log.info("done: %s sent, %s invalid, %s confirmed by Kafka, %s failed, %s not delivered",
              result["sent"], result["invalid"], delivery.ok, delivery.failed, left)
+    if metrics and METRICS_LINGER_S > 0:
+        log.info("keeping /metrics on :%s for %.0f s", METRICS_PORT, METRICS_LINGER_S)
+        stop.wait(METRICS_LINGER_S)
     failed = result["invalid"] or delivery.failed or left
     return 1 if failed else 0
 

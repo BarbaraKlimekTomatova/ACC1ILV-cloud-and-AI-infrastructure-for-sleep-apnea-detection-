@@ -17,7 +17,13 @@ Plain YAML, one file per service, applied with `kubectl apply -f`. Locally on ki
 | `base/kafka-topics.yaml` | the 5 KafkaTopic resources: `raw-signals` (3 partitions), `alerts`, `apnea-events`, `night-results`, `carbon-signal` | Aliénor |
 | `base/postgres.yaml` | PostgreSQL 16 StatefulSet + Service `postgres:5432`, `db/init/*.sql` mounted from the ConfigMap `db-init` | Aliénor |
 | `jobs/device-simulator.yaml` | Job: sends the 5 demo nights once (UC1). In its own folder so `kubectl apply -f k8s/` does not start it | Aliénor |
-| Prometheus, Grafana, Aliénor's other services | | Aliénor (to do) |
+| `alert-check.yaml` | Deployment + Service (`/metrics` 8002): own consumer group, never paused, no node affinity and no HPA (ADR 0002) | Aliénor |
+| `alert-service.yaml` | Deployment + Service (`/metrics` 8003): `alerts` → table `alerts`, at most 1 alert per night in 10 min (`GROUP_MINUTES`) | Aliénor |
+| `carbon-scheduler.yaml` | Deployment (exactly 1 pod) + Service (`/metrics` 8004) + ServiceAccount / Role / RoleBinding: may only `get` / `patch` the Deployment and the HPA `apnea-detector` (`K8S_ACTUATE=1`, ADR 0004) | Aliénor |
+| `monitoring/install.sh` | ConfigMaps from `monitoring/` (the same files as docker compose), then Prometheus, Grafana, Kafka exporter; new files → new pods | Aliénor |
+| `monitoring/prometheus.yaml` | Prometheus (finds pods with `prometheus.io/scrape`, job = label `app`, 8 days of data for the `offset 1w` rules), Role to list pods | Aliénor |
+| `monitoring/grafana.yaml` | Grafana with "System health" (home) and "AI & carbon" | Aliénor |
+| `monitoring/kafka-exporter.yaml` | consumer lag per group (nights waiting in Kafka, ADR 0006) | Aliénor |
 
 Addresses of the base (used in `apnea-config.yaml`):
 
@@ -35,8 +41,10 @@ Three scripts, in this order (bash; on Windows Git Bash):
 ```
 kind create cluster --config k8s/kind/cluster.yaml     # cluster "apnea" with the 3 region nodes
 bash k8s/base/install.sh                               # Strimzi, Kafka + topics, PostgreSQL (~3-5 min)
-bash k8s/apps.sh                                       # images, metrics-server, apnea-detector, ahi-triage, model-trainer
+bash k8s/apps.sh                                       # images, metrics-server, all services, model-trainer
 bash k8s/e2e.sh                                        # 5 demo nights -> results, fails if a step is missing
+bash k8s/monitoring/install.sh                         # Prometheus, Grafana, Kafka exporter
+kubectl port-forward svc/grafana 3000:3000             # http://localhost:3000 ("System health")
 ```
 
 `USE_LLM=0 bash k8s/apps.sh` turns the LLM summary off (no Ollama on the laptop). `BURST=0 bash k8s/e2e.sh`
@@ -79,6 +87,21 @@ Delete the cluster when you do not need it (saves energy): `kind delete cluster 
 
 ## Carbon-aware parts (UC5)
 
-- The carbon-scheduler changes `maxReplicas` of the HPA `apnea-detector` (1 in `high_carbon`, 3 in `low_carbon`).
-- It changes the `region` in the detector's node affinity to the cleanest region. Kubernetes then moves the pod.
-- Alerts never wait: the alert check runs inside the detector with its own consumer group (ADR 0002).
+- The carbon-scheduler (`K8S_ACTUATE=1`) changes `maxReplicas` of the HPA `apnea-detector`
+  (`MAX_PODS_HIGH` = 1 in `high_carbon`, `MAX_PODS_LOW` = 3 in `low_carbon`) and logs it as `scale` in `carbon_decisions`.
+- It changes the `region` in the detector's node affinity to the cleanest region (a strategic merge patch,
+  the same as `kubectl patch`). The changed pod template starts a rolling update: the new pod runs on
+  the node of that region and continues from the last committed Kafka offset (ADR 0001).
+- It only moves when another region is > 20 % cleaner and the last move is ≥ 15 simulated minutes ago (no ping-pong).
+- RBAC: the ServiceAccount `carbon-scheduler` may only `get` / `patch` these two objects.
+- The detector manifest starts in `NO`, the region the scheduler picks first, so `kubectl apply` is not followed by a move.
+- Alerts never wait: alert-check has its own consumer group and is never moved or scaled (ADR 0002).
+
+See it happen (demo: AT is dirty at night, so high carbon; one simulated minute per second):
+```
+kubectl set env deployment/carbon-scheduler REGIONS=AT,PL SPEED=60 START_TIME=22:00
+kubectl logs -f deployment/carbon-scheduler          # move / pause / scale
+kubectl get hpa apnea-detector -w                    # MAXPODS 3 -> 1
+kubectl get pods -l app=apnea-detector -o wide -w    # NODE changes with the region
+kubectl exec postgres-0 -- psql -U postgres -d sleep_apnea -c "select at, action, region, reason from carbon_decisions order by at desc limit 10"
+```

@@ -155,3 +155,33 @@ def test_real_demo_night_is_valid():
     result = S.run(p, S.plan(S.MESSAGES_DIR, ["ucddb025"]), speed=0)
     assert result == {"sent": 355, "invalid": 0}
     assert p.sent[-1][2]["is_last"] is True
+
+
+class FakeMetric:
+    def __init__(self):
+        self.value = 0
+
+    def inc(self, n=1):
+        self.value += n
+
+    def set(self, v):
+        self.value = v
+
+
+def test_metrics_count_sent_invalid_and_minute(folder):
+    m = {k: FakeMetric() for k in ("sent", "invalid", "confirmed", "failed", "minute", "nights")}
+    result = S.run(FakeProducer(), S.plan(folder, ["ucddb025", "ucddb010"]), speed=0, metrics=m)
+    assert m["sent"].value == result["sent"] and m["invalid"].value == result["invalid"] == 0
+    assert m["minute"].value == max(len(v) for v in S.plan(folder, ["ucddb025", "ucddb010"]).values()) - 1
+
+
+def test_delivery_counts_into_metrics():
+    m = {k: FakeMetric() for k in ("confirmed", "failed")}
+    d = S.Delivery(m)
+    d(None, object())
+    d("broker down", object())
+    assert (d.ok, d.failed, m["confirmed"].value, m["failed"].value) == (1, 1, 1, 1)
+
+
+def test_no_metrics_server_when_port_is_0():
+    assert S.make_metrics(0) is None

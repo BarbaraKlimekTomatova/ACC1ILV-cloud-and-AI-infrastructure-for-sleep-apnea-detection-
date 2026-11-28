@@ -29,6 +29,10 @@ stringData:
   apnea-detector: "postgresql://apnea_detector:dev_apnea_detector@postgres:5432/sleep_apnea"
   ahi-triage: "postgresql://ahi_triage:dev_ahi_triage@postgres:5432/sleep_apnea"
   model-trainer: "postgresql://model_trainer:dev_model_trainer@postgres:5432/sleep_apnea"
+  # Aliénor's services
+  alert-service: "postgresql://alert_service:dev_alert_service@postgres:5432/sleep_apnea"
+  carbon-scheduler: "postgresql://carbon_scheduler:dev_carbon_scheduler@postgres:5432/sleep_apnea"
+  doctor-dashboard: "postgresql://doctor_dashboard:dev_doctor_dashboard@postgres:5432/sleep_apnea"
 ---
 # API key for the LLM summary in ahi-triage (UC2 step 8, not built yet).
 # Set the real key with:

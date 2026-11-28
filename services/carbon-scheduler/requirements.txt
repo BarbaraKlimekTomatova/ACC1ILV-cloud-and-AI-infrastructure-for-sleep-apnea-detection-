@@ -5,3 +5,4 @@ jsonschema==4.26.0
 psycopg[binary]==3.3.8
 prometheus-client==0.26.0
 tzdata==2025.2
+kubernetes==37.0.2           # K8S_ACTUATE=1: move the detector, set the HPA maximum (ADR 0004)

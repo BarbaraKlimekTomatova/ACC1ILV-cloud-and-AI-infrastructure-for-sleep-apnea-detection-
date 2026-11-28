@@ -13,5 +13,10 @@ After the checkpoint 1 feedback we kept only the decisions that really shape our
 | [0007](0007-one-postgresql-database-with-table-ownership.md) | One PostgreSQL database, each table owned by one service | UC1–UC4 |
 | [0008](0008-one-feature-code-for-training-and-live.md) | One feature code for training and live analysis | UC2, UC7 |
 | [0009](0009-llm-summary-with-a-local-model.md) | LLM summary for the doctor with a small local model | UC2, UC4 |
+| [0010](0010-how-we-measure-co2.md) | How we measure CO₂ (CodeCarbon for training, CPU time × power × intensity for nights and the LLM) | UC2, UC5, UC6, UC7 |
+| [0011](0011-open-physionet-data.md) | Open PhysioNet data instead of generated or real patient data | UC1, UC2, UC7 |
+| [0012](0012-at-least-once-delivery-idempotent-consumers.md) | At-least-once delivery and idempotent consumers | UC1, UC2, UC3 |
+| [0013](0013-model-file-inside-the-detector-image.md) | Model file inside the detector image | UC2, UC7 |
+| [0014](0014-container-registry-and-cd.md) | Container registry (ghcr.io) and continuous deployment | all, UC7 |
 
 Each ADR has: context, options, decision and consequences (including the sustainability trade-offs).

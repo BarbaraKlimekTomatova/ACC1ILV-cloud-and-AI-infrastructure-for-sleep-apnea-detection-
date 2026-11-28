@@ -120,3 +120,94 @@ def test_loop_sends_and_logs():
     p, db = P(), DB()
     C.run(p, C.Simulated(["AT", "NO", "PL"]), C.Scheduler(), Clock(), db, stop, sleep=lambda s: None)
     assert p.sent[0][0] == "carbon-signal" and p.sent[0][1] == "NO" and db.rows == ["resume"]
+
+
+# ---------------------------------------------------------------- Kubernetes (step 6, ADR 0004)
+class FakeKube:
+    def __init__(self, fail=0):
+        self.deployments, self.hpas, self.fail = [], [], fail
+
+    def patch_deployment(self, body):
+        if self.fail:
+            self.fail -= 1
+            raise RuntimeError("API server not reachable")
+        self.deployments.append(body)
+
+    def patch_hpa(self, body):
+        self.hpas.append(body)
+
+
+def region_of(body):
+    term = body["spec"]["template"]["spec"]["affinity"]["nodeAffinity"][
+        "preferredDuringSchedulingIgnoredDuringExecution"]
+    assert len(term) == 1 and term[0]["weight"] == 100
+    return term[0]["preference"]["matchExpressions"][0]["values"]
+
+
+def test_affinity_patch_prefers_one_region():
+    assert region_of(C.affinity_patch("NO")) == ["NO"]
+    assert C.affinity_patch("PL")["spec"]["template"]["spec"]["affinity"]["nodeAffinity"][
+        "preferredDuringSchedulingIgnoredDuringExecution"][0]["preference"]["matchExpressions"][0]["key"] == "region"
+
+
+def test_max_pods_follow_the_mode():
+    assert C.max_pods(C.LOW, low=3, high=1) == 3 and C.max_pods(C.HIGH, low=3, high=1) == 1
+    assert C.hpa_patch(1) == {"spec": {"maxReplicas": 1}}
+
+
+def test_reconcile_patches_only_on_change():
+    s, kube, applied = C.Scheduler(threshold=300), FakeKube(), {}
+    s.step({"AT": 380.0, "NO": 30.0}, NIGHT)                                # NO, low_carbon
+    rows = C.reconcile(s, kube, applied)
+    assert [region_of(b) for b in kube.deployments] == [["NO"]]
+    assert kube.hpas == [{"spec": {"maxReplicas": C.MAX_PODS_LOW}}]
+    assert [r["action"] for r in rows] == ["scale"]
+    assert C.reconcile(s, kube, applied) == [] and len(kube.deployments) == 1   # nothing changed
+
+
+def test_reconcile_scales_down_in_high_carbon():
+    s, kube, applied = C.Scheduler(threshold=300, force_mode=C.HIGH), FakeKube(), {}
+    s.step({"AT": 380.0, "PL": 700.0}, NIGHT)
+    rows = C.reconcile(s, kube, applied)
+    assert kube.hpas[-1] == {"spec": {"maxReplicas": C.MAX_PODS_HIGH}}
+    assert "high_carbon" in rows[0]["reason"] and applied == {"region": "AT", "max_pods": C.MAX_PODS_HIGH}
+
+
+def test_failed_move_is_tried_again():
+    s, kube, applied = C.Scheduler(threshold=300), FakeKube(fail=1), {}
+    s.step({"AT": 380.0, "NO": 30.0}, NIGHT)
+    C.reconcile(s, kube, applied)
+    assert kube.deployments == [] and "region" not in applied
+    C.reconcile(s, kube, applied)
+    assert [region_of(b) for b in kube.deployments] == [["NO"]]
+
+
+def test_loop_moves_and_logs_scale():
+    class P:
+        def produce(self, topic, key, value):
+            pass
+
+        def flush(self, t):
+            return 0
+
+    class DB:
+        rows = []
+
+        def insert(self, d, at):
+            self.rows.append((d["action"], d["carbon_intensity"]))
+
+    class Clock:
+        def now(self):
+            return NIGHT
+
+    n = [0]
+
+    def stop():
+        n[0] += 1
+        return n[0] > 2
+
+    db, kube = DB(), FakeKube()
+    C.run(P(), C.Simulated(["AT", "NO", "PL"]), C.Scheduler(), Clock(), db, stop, sleep=lambda s: None, kube=kube)
+    assert [a for a, _ in db.rows] == ["resume", "scale"]
+    assert all(v is not None for _, v in db.rows)                # scale row gets the intensity too
+    assert [region_of(b) for b in kube.deployments] == [["NO"]]

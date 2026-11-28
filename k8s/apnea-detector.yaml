@@ -20,13 +20,15 @@ spec:
       # carbon-aware redeployment (ADR 0004): the carbon-scheduler changes this region
       # to the cleanest one, and Kubernetes moves the pod with a rolling update.
       # "preferred", so the pod still starts on a cluster without region labels.
+      # Starts in NO: with AT / NO / PL the carbon-scheduler picks NO first, so its first
+      # patch changes nothing and does not restart the pod right after "kubectl apply".
       affinity:
         nodeAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100
               preference:
                 matchExpressions:
-                  - {key: region, operator: In, values: ["AT"]}
+                  - {key: region, operator: In, values: ["NO"]}
       containers:
         - name: apnea-detector
           image: apnea-detector:dev

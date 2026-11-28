@@ -1,0 +1,10 @@
+# Loads every JSON in monitoring/grafana/dashboards/ ("AI & carbon", "System health").
+apiVersion: 1
+providers:
+  - name: sleep-apnea
+    folder: Sleep apnea
+    type: file
+    disableDeletion: true
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

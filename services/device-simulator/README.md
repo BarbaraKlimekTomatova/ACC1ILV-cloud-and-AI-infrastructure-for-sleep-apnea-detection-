@@ -68,6 +68,18 @@ Command line first; each option also has an environment variable (for Docker / K
 | – | `TOPIC` | `raw-signals` |
 | – | `MESSAGES_DIR` | `kafka/messages/raw-signals` |
 | – | `SCHEMA_DIR` | `kafka/schemas` |
+| – | `METRICS_PORT` | `8005` (`0` = no `/metrics`; never in `--dry-run`) |
+| – | `METRICS_LINGER_S` | `0`: seconds `/metrics` stays up after the last message (the Job uses `30`, so Prometheus sees the final numbers) |
+
+## Metrics (UC6, dashboard "System health")
+
+| Metric | Meaning |
+|---|---|
+| `simulator_messages_sent_total` | `raw-signals` messages handed to Kafka |
+| `simulator_messages_confirmed_total` / `simulator_messages_failed_total` | what Kafka confirmed / refused |
+| `simulator_messages_invalid_total` | messages not sent: schema error |
+| `simulator_night_minute` | night-minute being sent now |
+| `simulator_nights` | nights sent side by side |
 
 ## Tests
 

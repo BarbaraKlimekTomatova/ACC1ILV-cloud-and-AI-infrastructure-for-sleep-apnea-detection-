@@ -12,6 +12,9 @@ tables) is in the sequence diagrams.
 | ahi-triage | [14.11_B_class-ahi-triage_v1.puml](14.11_B_class-ahi-triage_v1.puml) · [png](14.11_B_class-ahi-triage_v1.png) | Barbara |
 | model-trainer (`train.py`, `gate.py`) | [14.11_B_class-model-trainer_v1.puml](14.11_B_class-model-trainer_v1.puml) · [png](14.11_B_class-model-trainer_v1.png) | Barbara |
 | services/common (`features.py`, `fast_model.py`), shared by apnea-detector and model-trainer | [24.11_B_class-common_v1.puml](24.11_B_class-common_v1.puml) · [png](24.11_B_class-common_v1.png) | Barbara |
+| device-simulator (`main.py`) | [28.11_A_class-device-simulator_v1.puml](28.11_A_class-device-simulator_v1.puml) · [png](28.11_A_class-device-simulator_v1.png) | Aliénor |
+| alert-check + alert-service (the alert path, UC3) | [28.11_A_class-alert-path_v1.puml](28.11_A_class-alert-path_v1.puml) · [png](28.11_A_class-alert-path_v1.png) | Aliénor |
+| carbon-scheduler | [28.11_A_class-carbon-scheduler_v1.puml](28.11_A_class-carbon-scheduler_v1.puml) · [png](28.11_A_class-carbon-scheduler_v1.png) | Aliénor |
 
 ![apnea-detector](14.11_B_class-apnea-detector_v1.png)
 
@@ -20,3 +23,9 @@ tables) is in the sequence diagrams.
 ![model-trainer](14.11_B_class-model-trainer_v1.png)
 
 ![services/common](24.11_B_class-common_v1.png)
+
+![device-simulator](28.11_A_class-device-simulator_v1.png)
+
+![alert path](28.11_A_class-alert-path_v1.png)
+
+![carbon-scheduler](28.11_A_class-carbon-scheduler_v1.png)

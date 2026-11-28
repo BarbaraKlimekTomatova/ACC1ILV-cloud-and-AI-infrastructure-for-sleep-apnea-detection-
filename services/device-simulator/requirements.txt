@@ -7,3 +7,4 @@
 #   pip install -r services/device-simulator/requirements.txt pytest==8.3.4
 confluent-kafka==2.16.1
 jsonschema==4.26.0
+prometheus-client==0.26.0
