@@ -36,7 +36,7 @@ def at(h, m=0, day=21):
 
 def event(minute, kind="normal", is_last=False, night_id="ucddb013", model="accurate"):
     msg = {"patient_id": "P03", "night_id": night_id, "minute": minute, "event": kind,
-           "probability": 0.9, "model": model, "model_version": f"{model}-v1",
+           "probability": 0.9, "model": model, "model_version": "accurate-v0" if model == "accurate" else "rule-v1",
            "carbon_mode": "low_carbon" if model == "accurate" else "high_carbon", "region": "NO",
            "is_last": is_last, "sent_at": "2026-11-20T23:00:00+00:00"}
     if is_last:
