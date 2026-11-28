@@ -1,0 +1,110 @@
+# promtool test rules monitoring/prometheus/tests/system-health.test.yml
+# Fake series, 1 sample per minute. Checks the UC6 A2 alerts and the trade-off recording rules.
+rule_files:
+  - ../rules/system-health.yml
+evaluation_interval: 1m
+
+tests:
+  # alert-service down for 5 minutes -> ServiceDown; the detector stays up -> no alert for it
+  - interval: 1m
+    input_series:
+      - series: 'up{job="alert-service",instance="alert-service:8003"}'
+        values: '1 1 0 0 0 0 0'
+      - series: 'up{job="apnea-detector",instance="apnea-detector:8000"}'
+        values: '1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: {severity: critical, use_case: UC6-A2, job: alert-service, instance: "alert-service:8003"}
+            exp_annotations:
+              summary: "alert-service does not answer on /metrics"
+              description: "Prometheus could not scrape alert-service:8003 for 2 minutes."
+
+  # alert latency: all alerts in the 2 s bucket -> quiet; then all in the 10 s bucket -> AlertLatencyHigh
+  - interval: 1m
+    input_series:
+      - series: 'alert_service_latency_seconds_bucket{le="2"}'
+        values: '0+10x10 100x10'
+      - series: 'alert_service_latency_seconds_bucket{le="5"}'
+        values: '0+10x10 100x10'
+      - series: 'alert_service_latency_seconds_bucket{le="10"}'
+        values: '0+10x10 100+10x10'
+      - series: 'alert_service_latency_seconds_bucket{le="+Inf"}'
+        values: '0+10x10 100+10x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: AlertLatencyHigh
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: AlertLatencyHigh
+        exp_alerts:
+          - exp_labels: {severity: critical, use_case: UC3}
+            exp_annotations:
+              summary: "95 % of the alerts take more than 5 s to reach the doctor"
+              description: "p95 alert latency 9.8 s (SLO < 5 s)."
+
+  # big detector lag: quiet while paused (waiting for low carbon), alert when running
+  - interval: 1m
+    input_series:
+      - series: 'kafka_consumergroup_lag_sum{consumergroup="apnea-detector",topic="raw-signals"}'
+        values: '2000x40'
+      - series: 'detector_paused{job="apnea-detector"}'
+        values: '1x19 0x20'
+      - series: 'kafka_consumergroup_lag_sum{consumergroup="alert-check",topic="raw-signals"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: DetectorLagHigh
+        exp_alerts: []
+      - eval_time: 38m
+        alertname: DetectorLagHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, use_case: UC6-A2, consumergroup: apnea-detector}
+            exp_annotations:
+              summary: "2000 minutes of nights wait in Kafka while the detector is running"
+              description: "The detector does not keep up. Does the HPA scale (max pods in high carbon = 1)?"
+      - eval_time: 38m
+        alertname: AlertPathLag
+        exp_alerts: []
+
+  # alert-check behind -> AlertPathLag after 1 minute
+  - interval: 1m
+    input_series:
+      - series: 'kafka_consumergroup_lag_sum{consumergroup="alert-check",topic="raw-signals"}'
+        values: '0 0 30 30 30'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AlertPathLag
+        exp_alerts:
+          - exp_labels: {severity: critical, use_case: UC3, consumergroup: alert-check}
+            exp_annotations:
+              summary: "alert-check is behind by 30 minutes of raw-signals"
+              description: "The alert path must never wait (ADR 0002). Is alert-check running?"
+
+  # trade-off: 30 of 60 minutes per hour with the fast rule at 400 g/kWh
+  #   fast share 0.5, F1 0.906 - 0.074 * 0.5 = 0.869, saved 30 * 4.8e-08 * 400 = 5.76e-04 g
+  - interval: 1m
+    input_series:
+      - series: 'detector_minutes_total{model="fast",event="normal"}'
+        values: '0+0.5x120'
+      - series: 'detector_minutes_total{model="accurate",event="normal"}'
+        values: '0+0.5x120'
+      - series: 'detector_carbon_intensity'
+        values: '400x120'
+    promql_expr_test:
+      - expr: detector:fast_share:1h
+        eval_time: 90m
+        exp_samples:
+          - labels: 'detector:fast_share:1h'
+            value: 0.5
+      - expr: detector:f1_expected:1h
+        eval_time: 90m
+        exp_samples:
+          - labels: 'detector:f1_expected:1h'
+            value: 0.869
+      - expr: carbon:gco2_saved_by_fast:1h
+        eval_time: 90m
+        exp_samples:
+          - labels: 'carbon:gco2_saved_by_fast:1h'
+            value: 5.76e-04

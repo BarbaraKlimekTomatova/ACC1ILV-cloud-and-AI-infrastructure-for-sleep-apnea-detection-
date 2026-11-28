@@ -1,0 +1,25 @@
+# Prometheus for docker compose (profile "monitoring"). Owner: Aliénor.
+# Every service in docker-compose.yml with its /metrics port; job = service name, the same
+# job names as in Kubernetes (prometheus-k8s.yml), so the rules and dashboards work in both.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 1m
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+scrape_configs:
+  - job_name: apnea-detector
+    static_configs: [{targets: ["apnea-detector:8000"]}]
+  - job_name: ahi-triage
+    static_configs: [{targets: ["ahi-triage:8001"]}]
+  - job_name: alert-check
+    static_configs: [{targets: ["alert-check:8002"]}]
+  - job_name: alert-service
+    static_configs: [{targets: ["alert-service:8003"]}]
+  - job_name: carbon-scheduler
+    static_configs: [{targets: ["carbon-scheduler:8004"]}]
+  - job_name: device-simulator
+    static_configs: [{targets: ["device-simulator:8005"]}]
+  - job_name: kafka-exporter                # consumer lag of the nights waiting in Kafka (ADR 0006)
+    static_configs: [{targets: ["kafka-exporter:9308"]}]

@@ -1,0 +1,89 @@
+# UC6 A2 (system health) and the carbon trade-off. Owner: Aliénor.
+# Loaded with ai-and-carbon.yml (rule_files: rules/*.yml). Tests: tests/system-health.test.yml.
+#
+# Constants of the trade-off rules come from scripts/compare_models.py (doc/co2-tradeoffs.md):
+#   F1 accurate 0.906, rule 0.832  ->  0.074 F1 lost per minute analysed with the rule
+#   classification CPU saved: 11.6 ms per minute at CPU_WATTS 15 W = 4.8e-08 kWh per minute
+# Run the script again on the demo machine and change the two numbers below if they differ.
+groups:
+  - name: system-health-recording
+    interval: 1m
+    rules:
+      # p95 of stored_at - detected_at over 5 min (SLO: < 5 s, NFR alert latency)
+      - record: alert:latency_p95:5m
+        expr: histogram_quantile(0.95, sum by (le) (rate(alert_service_latency_seconds_bucket[5m])))
+      # minutes waiting in Kafka per consumer group (kafka-exporter)
+      - record: kafka:lag:sum
+        expr: sum by (consumergroup) (kafka_consumergroup_lag_sum)
+      # share of the analysed minutes that used the fast rule
+      - record: detector:fast_share:1h
+        expr: |
+          sum(increase(detector_minutes_total{model="fast"}[1h]))
+          / sum(increase(detector_minutes_total[1h]))
+      # gCO2 the fast rule saved in the last hour: fast minutes x kWh saved per minute x intensity
+      - record: carbon:gco2_saved_by_fast:1h
+        expr: |
+          sum(increase(detector_minutes_total{model="fast"}[1h])) * 4.8e-08
+          * scalar(max(detector_carbon_intensity))
+      # F1 of the night analysis, weighted by the minutes of each model
+      - record: detector:f1_expected:1h
+        expr: 0.906 - 0.074 * detector:fast_share:1h
+
+  - name: system-health-alerts
+    rules:
+      - alert: ServiceDown
+        expr: up{job!="device-simulator"} == 0          # the simulator is a Job: it ends on purpose
+        for: 2m
+        labels: {severity: critical, use_case: UC6-A2}
+        annotations:
+          summary: "{{ $labels.job }} does not answer on /metrics"
+          description: "Prometheus could not scrape {{ $labels.instance }} for 2 minutes."
+
+      - alert: AlertPathLag
+        expr: kafka:lag:sum{consumergroup="alert-check"} > 5
+        for: 1m
+        labels: {severity: critical, use_case: UC3}
+        annotations:
+          summary: "alert-check is behind by {{ $value }} minutes of raw-signals"
+          description: "The alert path must never wait (ADR 0002). Is alert-check running?"
+
+      - alert: AlertLatencyHigh
+        expr: alert:latency_p95:5m > 5
+        for: 2m
+        labels: {severity: critical, use_case: UC3}
+        annotations:
+          summary: "95 % of the alerts take more than 5 s to reach the doctor"
+          description: "p95 alert latency {{ $value | printf \"%.1f\" }} s (SLO < 5 s)."
+
+      - alert: AlertsDropped
+        expr: increase(alert_service_dropped_total[10m]) > 0
+        labels: {severity: critical, use_case: UC3}
+        annotations:
+          summary: "Alerts were not stored: no raw_nights row"
+          description: "{{ $value }} alerts in 10 min. Is the apnea-detector running (it writes raw_nights)?"
+
+      # nights waiting in Kafka are fine while the detector waits for low carbon (UC5);
+      # a big lag while it is NOT paused means it is too slow or stuck
+      - alert: DetectorLagHigh
+        expr: |
+          kafka:lag:sum{consumergroup="apnea-detector"} > 600
+          and on() max(detector_paused) == 0
+        for: 15m
+        labels: {severity: warning, use_case: UC6-A2}
+        annotations:
+          summary: "{{ $value }} minutes of nights wait in Kafka while the detector is running"
+          description: "The detector does not keep up. Does the HPA scale (max pods in high carbon = 1)?"
+
+      - alert: DeadlineMissed
+        expr: increase(triage_deadline_missed_total[1h]) > 0
+        labels: {severity: warning, use_case: UC2}
+        annotations:
+          summary: "A night was finished after 08:00"
+          description: "{{ $value }} nights in the last hour were too late for the doctor."
+
+      - alert: SimulatorDeliveryFailed
+        expr: increase(simulator_messages_failed_total[5m]) > 0
+        labels: {severity: warning, use_case: UC1}
+        annotations:
+          summary: "Kafka did not take raw-signals messages of the device-simulator"
+          description: "{{ $value }} messages failed in 5 min. Is Kafka up?"
