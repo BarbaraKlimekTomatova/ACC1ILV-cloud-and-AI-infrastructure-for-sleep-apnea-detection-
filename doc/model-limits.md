@@ -57,6 +57,6 @@ sleep lab (UC4).
   into minute labels, which is what makes the per-minute counting above.
 - **Signal quality.** A sensor drop-out (SpO₂ = NaN) counts as no event. A long drop-out lowers the AHI.
 - **CO₂ is an estimate.** The detector uses CPU time × power × carbon intensity (simulated for AT / NO / PL). Only the
-  training is measured with CodeCarbon (ADR 0010, to do).
+  training is measured with CodeCarbon ([ADR 0010](../ADR/0010-how-we-measure-co2.md)).
 - **Confidence is not calibrated.** `detector_confidence` is the probability of the model (rule: 0.5–1.0 by distance
   to the 3 % limit). It is good for drift (UC6), not as a medical certainty.
