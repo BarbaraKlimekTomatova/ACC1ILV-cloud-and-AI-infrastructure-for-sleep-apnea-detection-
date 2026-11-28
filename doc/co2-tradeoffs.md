@@ -2,8 +2,7 @@
 
 For the presentation (one slide): what one part of the system costs in gCO₂ and what we gain or lose for it.
 Team member 1 part (Barbara): training, one night in the detector, the LLM summary and the AHI effect.
-Team member 2 part (Aliénor): the model comparison script and the effect of waiting / moving region
-(`carbon_decisions`), added below when ready.
+Team member 2 part (Aliénor): the model comparison (section 5) and the effect of waiting / moving region (section 6).
 
 ## 1. gCO₂ per step
 
@@ -48,3 +47,48 @@ docker compose exec -T postgres psql -U postgres -d sleep_apnea -c "select night
 - Detector and LLM are estimates (power × time × simulated carbon intensity), only training is measured with CodeCarbon.
 - The carbon intensity of AT / NO / PL is simulated by the carbon-scheduler, not live data.
 - Values of a few milligrams are below what CodeCarbon can measure exactly; we compare orders of size, not decimals.
+
+## 5. Model comparison: accurate model, a small tree, the rule (Aliénor)
+
+`python scripts/compare_models.py --markdown` (≈ 1.5 min, no Kafka, no database; also the workflow
+`model-comparison`, which writes the table into the job summary). Same held-out Apnea-ECG minutes as the F1
+gate, same feature code as the live detector, the classification timed minute by minute like the detector.
+gCO₂ = CPU s × 15 W / 3.6e6 × intensity at 01:00 (NO 40, AT 380, PL 750 gCO₂/kWh, carbon-scheduler curve).
+Measured on 28 Nov on a cloud VM (Linux, Python 3.13), so the CPU times are bigger than on the MacBook:
+
+| model | F1 | precision | recall | F1 gate | CPU ms / minute | CPU s / night | gCO₂ / night NO | AT | PL | training CPU s | training gCO₂ (AT) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| accurate (gradient-boosted trees) | 0.906 | 0.850 | 0.971 | pass | 11.556 | 5.2347 | 8.72e-04 | 8.29e-03 | 1.64e-02 | 7.5 | 1.18e-02 |
+| small (decision tree, depth 4) | 0.825 | 0.704 | 0.997 | pass | 0.071 | 0.0320 | 5.33e-06 | 5.06e-05 | 9.99e-05 | 0.1 | 1.14e-04 |
+| rule (`rule-v1`, fast mode) | 0.832 | 0.714 | 0.996 | pass | 0.001 | 0.0003 | 5.05e-08 | 4.80e-07 | 9.47e-07 | 0.0 | 0 |
+
+Timing night `ucddb010` (453 minutes). The **features** of the night cost 2.5 CPU s (≈ 0.004 g in AT) for all three.
+
+What it shows:
+- The rule is about **10 000× cheaper** to classify than the accurate model and needs no training, for 0.074 F1 less.
+- A small machine-learning tree is **not** a better fast model: slower than the rule and a little worse (F1 0.825 < 0.832).
+  So the fast mode stays a rule (ADR 0003).
+- Once the rule runs, the **features** are almost all of the cost of a night: a cheaper fast mode would have to
+  compute fewer features (only the SpO₂ drop), not use a cheaper classifier.
+- The region matters more than the model for the accurate model: the same night costs about 19× more in PL than in NO.
+  Moving the detector to NO (ADR 0004) saves more than switching to the rule in AT.
+- Grafana "System health" uses the two numbers of this table: 11.6 ms CPU saved per minute (4.8e-08 kWh) and 0.074 F1
+  lost, to show the **CO₂ saved against the F1 lost** live (`carbon:gco2_saved_by_fast:1h`, `detector:f1_expected:1h`).
+
+## 6. Effect of waiting and of moving region (Aliénor)
+
+The carbon-scheduler logs every decision in `carbon_decisions` (pause / resume / move / scale) with the intensity at
+that moment. For the same analysis of one night (5.2 CPU s with the accurate model, values from section 5):
+
+| Decision | Intensity before → after (gCO₂/kWh) | gCO₂ of the night before → after |
+| --- | --- | --- |
+| move AT → NO at 01:00 (NO > 20 % cleaner) | 380 → 40 | 0.0083 → 0.0009 (−89 %) |
+| wait in AT from 01:00 (peak) to 07:00 (before 08:00, still accurate) | 380 → 250 | 0.0083 → 0.0055 (−34 %) |
+| high carbon close to 08:00: fast rule instead of waiting | 380 | 0.0083 → < 0.000001, F1 0.906 → 0.832 |
+
+Check the real decisions of a demo run:
+```
+docker compose exec -T postgres psql -U postgres -d sleep_apnea -c "select at, action, region, round(carbon_intensity) as g_kwh, reason from carbon_decisions order by at"
+```
+With AT / NO / PL the scheduler moves to NO at the start and stays there (NO is always the cleanest), so the demo for
+waiting and the fast rule uses `REGIONS=AT,PL`.
