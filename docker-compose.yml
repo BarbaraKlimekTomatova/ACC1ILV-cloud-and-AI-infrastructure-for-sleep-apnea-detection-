@@ -1,8 +1,10 @@
 # Local development: PostgreSQL + Kafka (+ topic creation), carbon-scheduler, alert-check, alert-service
-# (always on), apnea-detector, ahi-triage, device-simulator (profiles: detector, triage, sim)
+# (always on), apnea-detector, ahi-triage, device-simulator (profiles: detector, triage, sim),
+# Prometheus + Grafana + Kafka exporter (profile: monitoring)
 #
 #   start:            docker compose up --build  (add -d to run in the background)
-#   everything:       docker compose --profile detector --profile triage --profile sim up --build
+#   everything:       docker compose --profile detector --profile triage --profile sim --profile monitoring up --build
+#   Grafana:          http://localhost:3000 (admin / admin)
 #   stop:             docker compose down
 #   start from zero:  docker compose down -v     (deletes the database; db/init/ runs again on next start)
 #
@@ -70,11 +72,12 @@ services:
         T=/opt/kafka/bin/kafka-topics.sh
         B=kafka:29092
         # raw-signals has 3 partitions so up to 3 apnea-detector pods can share the work
-        $$T --bootstrap-server $$B --create --if-not-exists --topic raw-signals   --partitions 3 --replication-factor 1
-        $$T --bootstrap-server $$B --create --if-not-exists --topic alerts        --partitions 1 --replication-factor 1
-        $$T --bootstrap-server $$B --create --if-not-exists --topic apnea-events  --partitions 1 --replication-factor 1
-        $$T --bootstrap-server $$B --create --if-not-exists --topic night-results --partitions 1 --replication-factor 1
-        $$T --bootstrap-server $$B --create --if-not-exists --topic carbon-signal --partitions 1 --replication-factor 1
+        # every topic keeps its messages 7 days (retention.ms, doc/data-privacy.md)
+        $$T --bootstrap-server $$B --create --if-not-exists --topic raw-signals   --partitions 3 --replication-factor 1 --config retention.ms=604800000
+        $$T --bootstrap-server $$B --create --if-not-exists --topic alerts        --partitions 1 --replication-factor 1 --config retention.ms=604800000
+        $$T --bootstrap-server $$B --create --if-not-exists --topic apnea-events  --partitions 1 --replication-factor 1 --config retention.ms=604800000
+        $$T --bootstrap-server $$B --create --if-not-exists --topic night-results --partitions 1 --replication-factor 1 --config retention.ms=604800000
+        $$T --bootstrap-server $$B --create --if-not-exists --topic carbon-signal --partitions 1 --replication-factor 1 --config retention.ms=604800000
         echo "Topics:"
         $$T --bootstrap-server $$B --list
 
@@ -194,6 +197,41 @@ services:
     environment:
       KAFKA_BOOTSTRAP: kafka:29092
       SPEED: "60"
+      METRICS_LINGER_S: "30"                             # last Prometheus scrape after the end
+    ports: ["8005:8005"]                                 # Prometheus /metrics
+
+  # ---------------------------------------------------------------- monitoring (UC6), profile "monitoring"
+  # Kafka exporter: consumer lag of every group = nights waiting in Kafka (ADR 0006)
+  kafka-exporter:
+    profiles: ["monitoring"]
+    image: danielqsj/kafka-exporter:v1.9.0
+    command: ["--kafka.server=kafka:29092"]
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    restart: on-failure
+    ports: ["9308:9308"]
+
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/rules:/etc/prometheus/rules:ro
+    ports: ["9090:9090"]                                 # http://localhost:9090/alerts
+
+  grafana:
+    profiles: ["monitoring"]
+    image: grafana/grafana:11.3.0
+    depends_on: [prometheus]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin                  # local development only
+      GF_AUTH_ANONYMOUS_ENABLED: "true"                  # the demo opens without login (viewer)
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/system-health.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]                                 # http://localhost:3000
 
 volumes:
   pgdata:

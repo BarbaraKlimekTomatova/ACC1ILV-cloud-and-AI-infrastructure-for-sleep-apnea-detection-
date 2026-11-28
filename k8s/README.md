@@ -20,7 +20,6 @@ Plain YAML, one file per service, applied with `kubectl apply -f`. Locally on ki
 | `alert-check.yaml` | Deployment + Service (`/metrics` 8002): own consumer group, never paused, no node affinity and no HPA (ADR 0002) | Aliénor |
 | `alert-service.yaml` | Deployment + Service (`/metrics` 8003): `alerts` → table `alerts`, at most 1 alert per night in 10 min (`GROUP_MINUTES`) | Aliénor |
 | `carbon-scheduler.yaml` | Deployment (exactly 1 pod) + Service (`/metrics` 8004) + ServiceAccount / Role / RoleBinding: may only `get` / `patch` the Deployment and the HPA `apnea-detector` (`K8S_ACTUATE=1`, ADR 0004) | Aliénor |
-| `doctor-dashboard.yaml` | Deployment + Service (Streamlit 8501), DB user `doctor_dashboard` (INSERT only into `decisions`) | Aliénor |
 | `monitoring/install.sh` | ConfigMaps from `monitoring/` (the same files as docker compose), then Prometheus, Grafana, Kafka exporter; new files → new pods | Aliénor |
 | `monitoring/prometheus.yaml` | Prometheus (finds pods with `prometheus.io/scrape`, job = label `app`, 8 days of data for the `offset 1w` rules), Role to list pods | Aliénor |
 | `monitoring/grafana.yaml` | Grafana with "System health" (home) and "AI & carbon" | Aliénor |
@@ -45,7 +44,6 @@ bash k8s/base/install.sh                               # Strimzi, Kafka + topics
 bash k8s/apps.sh                                       # images, metrics-server, all services, model-trainer
 bash k8s/e2e.sh                                        # 5 demo nights -> results, fails if a step is missing
 bash k8s/monitoring/install.sh                         # Prometheus, Grafana, Kafka exporter
-kubectl port-forward svc/doctor-dashboard 8501:8501    # http://localhost:8501
 kubectl port-forward svc/grafana 3000:3000             # http://localhost:3000 ("System health")
 ```
 

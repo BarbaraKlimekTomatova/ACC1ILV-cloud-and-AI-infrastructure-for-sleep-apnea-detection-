@@ -15,7 +15,6 @@ tables) is in the sequence diagrams.
 | device-simulator (`main.py`) | [28.11_A_class-device-simulator_v1.puml](28.11_A_class-device-simulator_v1.puml) · [png](28.11_A_class-device-simulator_v1.png) | Aliénor |
 | alert-check + alert-service (the alert path, UC3) | [28.11_A_class-alert-path_v1.puml](28.11_A_class-alert-path_v1.puml) · [png](28.11_A_class-alert-path_v1.png) | Aliénor |
 | carbon-scheduler | [28.11_A_class-carbon-scheduler_v1.puml](28.11_A_class-carbon-scheduler_v1.puml) · [png](28.11_A_class-carbon-scheduler_v1.png) | Aliénor |
-| doctor-dashboard (`app.py`, `dashboard.py`) | [28.11_A_class-doctor-dashboard_v1.puml](28.11_A_class-doctor-dashboard_v1.puml) · [png](28.11_A_class-doctor-dashboard_v1.png) | Aliénor |
 
 ![apnea-detector](14.11_B_class-apnea-detector_v1.png)
 
@@ -30,5 +29,3 @@ tables) is in the sequence diagrams.
 ![alert path](28.11_A_class-alert-path_v1.png)
 
 ![carbon-scheduler](28.11_A_class-carbon-scheduler_v1.png)
-
-![doctor-dashboard](28.11_A_class-doctor-dashboard_v1.png)

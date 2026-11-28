@@ -145,7 +145,7 @@ def test_simulator_image_is_built_from_git_only():
 
 # ---------------------------------------------------------------- Aliénor's services
 
-SERVICES = {"alert-check": 8002, "alert-service": 8003, "carbon-scheduler": 8004, "doctor-dashboard": 8501}
+SERVICES = {"alert-check": 8002, "alert-service": 8003, "carbon-scheduler": 8004}
 
 
 def deployment(name):
@@ -180,15 +180,13 @@ def test_every_secret_key_exists(name):
 def test_db_users_match_the_table_owners():
     secret = find(K8S / "apnea-config.yaml", "Secret", "apnea-db")[0]["stringData"]
     users = (ROOT / "db" / "init" / "08_create_users.sql").read_text()
-    for key in ("alert-service", "carbon-scheduler", "doctor-dashboard"):
+    for key in ("alert-service", "carbon-scheduler"):
         user = urlparse(secret[key]).username
         assert user == key.replace("-", "_") and f"'{user}'" in users
 
 
 def test_prometheus_scrapes_the_metrics_port():
     for name, port in SERVICES.items():
-        if name == "doctor-dashboard":
-            continue                                    # Streamlit has no /metrics
         ann = deployment(name)["spec"]["template"]["metadata"]["annotations"]
         assert ann["prometheus.io/scrape"] == "true" and ann["prometheus.io/port"] == str(port)
     job = find(K8S / "jobs" / "device-simulator.yaml", "Job")[0]["spec"]["template"]
@@ -212,6 +210,7 @@ def test_carbon_scheduler_may_only_patch_the_detector():
 
 def test_carbon_scheduler_patch_fits_the_detector_manifest():
     """The patch of carbon_scheduler.py has the same shape as the affinity in apnea-detector.yaml."""
+    pytest.importorskip("jsonschema")                          # carbon_scheduler.py needs it
     import carbon_scheduler as C
     patch = C.affinity_patch("PL")["spec"]["template"]["spec"]["affinity"]
     have = find(K8S / "apnea-detector.yaml", "Deployment")[0]["spec"]["template"]["spec"]["affinity"]

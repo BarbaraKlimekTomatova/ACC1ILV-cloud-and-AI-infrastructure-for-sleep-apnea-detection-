@@ -32,7 +32,6 @@ bash k8s/base/install.sh                             # Strimzi Kafka + 5 topics,
 USE_LLM=0 bash k8s/apps.sh                           # images, metrics-server, all services, model-trainer
 bash k8s/e2e.sh                                      # 5 demo nights -> results (~2 min), fails if a step is missing
 bash k8s/monitoring/install.sh                       # Prometheus, Grafana, Kafka exporter
-kubectl port-forward svc/doctor-dashboard 8501:8501  # doctor-dashboard: http://localhost:8501
 kubectl port-forward svc/grafana 3000:3000           # Grafana "System health": http://localhost:3000
 ```
 
@@ -79,8 +78,8 @@ docker compose --profile detector --profile triage --profile sim up --build
 docker compose --profile detector --profile triage --profile sim --profile monitoring up --build   # + Prometheus, Grafana
 ```
 
-PostgreSQL `localhost:5432`, Kafka `localhost:9092`, `/metrics` on ports 8000–8005, doctor-dashboard
-http://localhost:8501, Grafana http://localhost:3000 (admin / admin), Prometheus http://localhost:9090.
+PostgreSQL `localhost:5432`, Kafka `localhost:9092`, `/metrics` on ports 8000–8005,
+Grafana http://localhost:3000 (admin / admin), Prometheus http://localhost:9090.
 Without Ollama set `USE_LLM: "0"` for ahi-triage in `docker-compose.yml`.
 Stop with `docker compose down`, start from zero (empty database) with `docker compose down -v`.
 

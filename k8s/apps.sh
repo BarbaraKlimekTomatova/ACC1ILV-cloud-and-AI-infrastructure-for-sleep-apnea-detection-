@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Barbara's part of the kind cluster: images of all services, metrics-server for the HPA,
-# then apnea-detector, ahi-triage and model-trainer (k8s/*.yaml). Owner: Barbara.
+# Services on the kind cluster: images of all services, metrics-server for the HPA, then
+# k8s/*.yaml: apnea-detector, ahi-triage, model-trainer (Barbara) and alert-check, alert-service,
+# carbon-scheduler (Aliénor). Owner: Barbara (Aliénor's services added by Aliénor).
 # Run AFTER the base (Aliénor), from anywhere, with kubectl pointing at the kind cluster:
 #
 #   kind create cluster --config k8s/kind/cluster.yaml
@@ -19,7 +20,8 @@ cd "$(dirname "$0")/.."                          # repo root
 CLUSTER="${CLUSTER:-apnea}"
 WAIT="${WAIT:-5m}"
 METRICS_SERVER_VERSION="${METRICS_SERVER_VERSION:-v0.7.2}"
-IMAGES="apnea-detector ahi-triage model-trainer device-simulator"
+IMAGES="apnea-detector ahi-triage model-trainer device-simulator alert-check alert-service carbon-scheduler"
+DEPLOYMENTS="apnea-detector ahi-triage alert-check alert-service carbon-scheduler"
 
 step() { printf '\n== %s\n' "$*"; }
 
@@ -54,21 +56,24 @@ if ! kubectl -n kube-system get deployment metrics-server -o jsonpath='{.spec.te
 fi
 kubectl -n kube-system rollout status deployment/metrics-server --timeout="$WAIT"
 
-# ------------------------------------------------------------------ 4. Barbara's services
-step "apnea-config, apnea-detector, ahi-triage, model-trainer"
+# ------------------------------------------------------------------ 4. the services
+step "apnea-config and the services: $DEPLOYMENTS, model-trainer"
 kubectl apply -f k8s/
 if [ -n "${USE_LLM:-}" ]; then
   kubectl patch configmap apnea-config --type=merge -p "{\"data\":{\"USE_LLM\":\"$USE_LLM\"}}"
 fi
 # new image or config -> new pods
-kubectl rollout restart deployment/apnea-detector deployment/ahi-triage
-kubectl rollout status deployment/apnea-detector --timeout="$WAIT"
-kubectl rollout status deployment/ahi-triage --timeout="$WAIT"
+# shellcheck disable=SC2046
+kubectl rollout restart $(for d in $DEPLOYMENTS; do printf 'deployment/%s ' "$d"; done)
+for d in $DEPLOYMENTS; do
+  kubectl rollout status "deployment/$d" --timeout="$WAIT"
+done
 
 step "done"
-kubectl get pods -o wide -l 'app in (apnea-detector, ahi-triage)'
+kubectl get pods -o wide -l "app in ($(echo $DEPLOYMENTS | tr ' ' ','))"
 kubectl get hpa,cronjob
 cat <<MSG
 
 Services are running. Next: bash k8s/e2e.sh   (sends the 5 demo nights and checks the results)
+Monitoring: bash k8s/monitoring/install.sh   (Prometheus, Grafana, Kafka exporter)
 MSG
