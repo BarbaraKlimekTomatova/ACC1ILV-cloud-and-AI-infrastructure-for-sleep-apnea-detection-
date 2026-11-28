@@ -1,0 +1,67 @@
+@startuml
+skinparam dpi 200
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam linetype ortho
+skinparam nodesep 70
+skinparam ranksep 80
+skinparam classAttributeIconSize 0
+skinparam ArrowColor #444444
+skinparam class {
+  BorderColor #444444
+  BackgroundColor #DBEAFE
+  StereotypeFontSize 11
+}
+skinparam package {
+  BorderColor #999999
+  FontStyle bold
+}
+hide circle
+hide empty members
+set separator none
+title device-simulator – class diagram
+
+package "services/device-simulator/main.py" {
+  class main <<module>> {
+    + choose_nights(messages_dir, nights, all_nights) : list
+    + copy_id(night_id, copy) : str
+    + read_night(path) : list
+    + interleave(nights) : iterator
+    + plan(messages_dir, night_ids, copies) : dict
+    + prepare(message, keep_time, now) : dict
+    + wait_seconds(step, speed, started, now) : float
+    + encode(message) : bytes
+    + load_schema(schema_dir) : Validator
+    + run(producer, nights, speed, keep_time, schema, metrics) : dict
+    + send(producer, topic, message)
+    + kafka_producer(delivery) : Producer
+    + make_metrics(port) : dict
+    + parse_args(argv) : Namespace
+    + main(argv) : int
+  }
+  class DryRunProducer {
+    + produce(topic, key, value)
+    + poll(timeout) : int
+    + flush(timeout) : int
+  }
+  class Delivery {
+    + ok : int
+    + failed : int
+    - metrics : dict
+    + __call__(err, msg)
+  }
+}
+
+interface "Producer\n(confluent_kafka)" as Producer {
+  + produce(topic, key, value)
+  + poll(timeout)
+  + flush(timeout)
+}
+
+main --> Producer : sends raw-signals
+main ..> DryRunProducer : --dry-run
+DryRunProducer ..|> Producer
+main --> Delivery
+Producer o-- Delivery : on_delivery
+@enduml

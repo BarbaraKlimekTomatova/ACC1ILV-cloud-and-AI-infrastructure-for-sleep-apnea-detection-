@@ -1,0 +1,59 @@
+@startuml
+skinparam dpi 200
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam linetype ortho
+skinparam nodesep 70
+skinparam ranksep 80
+skinparam classAttributeIconSize 0
+skinparam ArrowColor #444444
+skinparam class {
+  BorderColor #444444
+  BackgroundColor #DBEAFE
+  StereotypeFontSize 11
+}
+skinparam package {
+  BorderColor #999999
+  FontStyle bold
+}
+hide circle
+hide empty members
+set separator none
+title alert-check and alert-service – class diagram (UC3)
+
+package "services/alert-check/alert_check.py" {
+  class alert_check <<module>> {
+    + spo2_min(values, low_limit) : float
+    + alert_for(raw, threshold, now) : dict
+    + parse_raw(value) : dict
+    + encode(message) : bytes
+    + run(consumer, producer, stop, metrics)
+    + main()
+  }
+}
+
+package "services/alert-service/alert_service.py" {
+  class alert_service <<module>> {
+    + GROUP_MINUTES : int
+    + INSERT_SQL : str
+    + parse_alert(value) : dict
+    + row_params(alert, window) : dict
+    + store(db, alert, fk_wait_s, retry_s, window) : str
+    + latency_s(detected_at, stored_at) : float
+    + run(consumer, db, stop, metrics)
+    + main()
+  }
+  class AlertsTable {
+    - url : str
+    - conn : Connection
+    + insert(params) : tuple
+  }
+  class MissingNight <<exception>>
+}
+
+alert_check ..> alert_service : Kafka topic alerts
+alert_service --> AlertsTable
+AlertsTable ..> MissingNight : raises
+alert_service ..> MissingNight : retries for FK_WAIT_S
+@enduml
