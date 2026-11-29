@@ -25,9 +25,23 @@ title doctor-dashboard – class diagram
 package "services/doctor-dashboard/dashboard.py" {
   class dashboard <<module>> {
     + SEVERITIES : tuple
+    + SEX : dict
     + severity_rank(severity) : int
     + final_severity(row) : str
     + sort_patients(rows) : list
+    + patient_card(row) : list[(label, text)]
+    + co2_text(gco2) : str
+    + greeting(hour) : str
+    + needs_attention(row) : bool
+    + worklist_groups(rows) : dict
+    + patient_story(patient) : str
+    + spo2_stats(spo2) : dict
+    + night_story(result, stats, alerts) : str
+    + trend_text(trend) : str
+    + carbon_now(decisions) : dict
+    + alert_rows(alerts) : list
+    + model_text(result, model) : str
+    + energy_text(kwh) : str
     + decision_row(result_id, doctor, action, corrected_severity, comment) : dict
     + spo2_per_minute(spo2) : list
     + main()
@@ -37,6 +51,7 @@ package "services/doctor-dashboard/dashboard.py" {
     + rows(sql, *args) : list
     + patients() : list
     + report(result_id) : dict
+    + team_view() : dict
     + save(row) : int
   }
 }
@@ -48,7 +63,7 @@ package "Streamlit" {
 dashboard ..> Database : <<use>>
 dashboard ..> streamlit : <<use>> (page, charts, form)
 note bottom of Database
-  reads patients, results, raw_nights, alerts, decisions;
+  reads patients, results, raw_nights, alerts, decisions, model_versions, carbon_decisions;
   writes only decisions (DB user doctor_dashboard, ADR 0007)
 end note
 @enduml

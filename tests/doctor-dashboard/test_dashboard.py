@@ -34,7 +34,7 @@ def test_corrected_severity_wins():
     assert out[0]["label"] == "P1" and out[0]["final_severity"] == "moderate"
 
 
-# ---------------------------------------------------------------- decision (UC4 steps 15-18)
+# ---------------------------------------------------------------- decision (UC4 steps 17-20)
 def test_approve_has_no_severity():
     row = D.decision_row(7, " Dr. A ", "approve", "severe", "  ")
     assert row == {"result_id": 7, "doctor": "Dr. A", "action": "approve",
@@ -51,7 +51,23 @@ def test_correct_needs_a_severity_and_a_doctor():
         D.decision_row(7, "Dr. A", "delete")
 
 
-# ---------------------------------------------------------------- SpO2 chart (UC4 step 13)
+# ---------------------------------------------------------------- patient card (UC4 report)
+def test_patient_card_shows_every_field_and_dashes_for_missing():
+    card = dict(D.patient_card({"label": "Patient 02", "source_record": "ucddb017", "age": 52, "sex": "M",
+                                "bmi": 28.94, "diagnosis": "Suspected OSA", "comorbidities": "Hypertension",
+                                "medications": "Ramipril 5 mg", "notes": " "}))
+    assert card["Sex"] == "male" and card["BMI"] == "28.9" and card["Age"] == "52"
+    assert card["Notes"] == "–" and card["Recording"] == "PhysioNet UCDDB, record ucddb017"
+    assert list(card) == ["Patient", "Age", "Sex", "BMI", "Diagnosis", "Comorbidities", "Medications",
+                          "Notes", "Recording"]
+    assert all(v == "–" for v in dict(D.patient_card({})).values())
+
+
+def test_co2_text_uses_mg_for_one_night():
+    assert D.co2_text(0.0023) == "2.3 mg" and D.co2_text(None) == "0.0 mg" and D.co2_text(1.5) == "1.50 g"
+
+
+# ---------------------------------------------------------------- SpO2 chart (UC4 step 15)
 def test_spo2_lowest_valid_value_per_minute():
     spo2 = [96.0] * 60 + [95.0, None, 40.0, 78.0] + [97.0] * 56 + [None] * 60
     assert D.spo2_per_minute(spo2) == [96.0, 78.0, None]       # 40 % = artefact, a drop-out minute = None
@@ -79,6 +95,62 @@ def test_list_report_and_decision_on_postgres():
     assert top["night_id"] == night and top["to_review"]
     rep = db.report(result_id)
     assert rep["spo2"] == [95, 95] and rep["result"]["severity"] == "severe"
+    assert rep["patient"]["label"] and rep["patient"]["source_record"]      # 09_insert_demo_patients.sql
     decision_id = db.save(D.decision_row(result_id, "Dr. Test", "correct", "moderate"))
     assert decision_id > 0
     assert [r for r in db.patients() if r["night_id"] == night][0]["final_severity"] == "moderate"
+
+
+# ---------------------------------------------------------------- page written for people
+def test_greeting_and_worklist_groups():
+    assert D.greeting(8) == "Good morning" and D.greeting(14) == "Good afternoon" and D.greeting(21) == "Good evening"
+    rows = D.sort_patients([{"label": "A", "severity": "severe", "ahi": 50, "alerts": 0, "decision": None},
+                            {"label": "B", "severity": "mild", "ahi": 9, "alerts": 2, "decision": None},
+                            {"label": "C", "severity": "mild", "ahi": 8, "alerts": 0, "decision": None},
+                            {"label": "D", "severity": "severe", "ahi": 40, "alerts": 5, "decision": "approve"}])
+    groups = D.worklist_groups(rows)
+    assert [r["label"] for r in groups["Please look today"]] == ["A", "B"]
+    assert [r["label"] for r in groups["Waiting for you"]] == ["C"]
+    assert [r["label"] for r in groups["Already reviewed"]] == ["D"]
+
+
+def test_patient_story_and_night_story():
+    assert D.patient_story({"age": 52, "sex": "M", "bmi": 28.9, "diagnosis": "witnessed pauses"}) == \
+        "52-year-old man · BMI 29 · referred for: witnessed pauses"
+    assert D.patient_story({}) == "Patient"
+    story = D.night_story({"ahi": 53.9}, {"lowest": 61.0}, [{"minute": 1}, {"minute": 2}])
+    assert "about 54 times every hour" in story and "61 %" in story and "2 alert minutes" in story
+
+
+def test_spo2_stats_and_trend():
+    stats = D.spo2_stats([95.0, 85.0, None, 40.0, 75.0, 95.0])     # 40 % = artefact, None = drop-out
+    assert stats["lowest"] == 75.0 and stats["below_90"] == 0.5 and stats["mean"] == 87.5
+    assert D.spo2_stats([])["lowest"] is None
+    assert D.trend_text([{"ahi": 40}]) == "first test"
+    assert D.trend_text([{"ahi": 40}, {"ahi": 50}]) == "worse"
+    assert D.trend_text([{"ahi": 50}, {"ahi": 41}]) == "better"
+    assert D.trend_text([{"ahi": 50}, {"ahi": 51}]) == "stable"
+
+
+def test_carbon_now_from_the_log():
+    log = [{"action": "scale", "region": "AT", "carbon_intensity": None, "at": "t3"},
+           {"action": "pause", "region": "AT", "carbon_intensity": 362.0, "at": "t2"},
+           {"action": "move", "region": "AT", "carbon_intensity": 362.0, "at": "t2"},
+           {"action": "resume", "region": "NO", "carbon_intensity": 31.0, "at": "t1"}]
+    assert D.carbon_now(log) == {"mode": "high carbon", "region": "AT", "intensity": 362.0, "at": "t3"}
+    assert D.carbon_now([])["mode"] is None
+
+
+def test_alerts_energy_and_model_text():
+    from datetime import datetime
+    rows = D.alert_rows([{"minute": 135, "spo2_min": 61.4, "latency_s": 1.23},
+                         {"minute": 5, "spo2_min": 78.0, "latency_s": 7.0},
+                         {"minute": 6, "spo2_min": 79.0}])
+    assert rows[0] == {"time in the night": "2:15 h", "lowest SpO₂": "61 %", "reached you after": "1.2 s",
+                       "within 5 s": "✓"}
+    assert rows[1]["within 5 s"] == "✗ late" and rows[2]["reached you after"] == "–"
+    assert D.energy_text(0.0000123) == "12.3 mWh" and D.energy_text(None) == "–" and D.energy_text(0.002) == "2.00 Wh"
+    assert D.model_text({"model": "accurate", "model_version": "accurate-v1"},
+                        {"f1": 0.906, "trained_at": datetime(2026, 11, 29)}) == \
+        "accurate accurate-v1 (F1 0.91, trained 29 Nov 2026)"
+    assert D.model_text({"model": "fast", "model_version": "rule-v1"}, {}) == "fast rule-v1"
