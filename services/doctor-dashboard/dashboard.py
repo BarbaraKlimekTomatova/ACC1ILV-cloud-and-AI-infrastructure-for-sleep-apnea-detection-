@@ -10,7 +10,8 @@ Everything comes from PostgreSQL, there is no Kafka here:
   2. the patient as a person (age, sex, BMI, why the test was ordered, medication, recording),
      the night as a short story (LLM summary, or a sentence made from the numbers), the SpO2 chart
      with the alert minutes, "at a glance" numbers, AHI trend, technical details (model, F1,
-     carbon mode, region, CO2, deadline, PhysioNet record)
+     carbon mode, region, CO2, deadline, PhysioNet record), the length of the recording and the share
+     of missing signal, the breathing (flow, thorax, abdomen) per minute and a closer look at one minute
   3. "Do you agree?" -> approve or correct the severity -> one new row in decisions (audit log,
      INSERT only as DB user doctor_dashboard, ADR 0007); old rows are never changed
   4. folded away at the bottom, for IT support (not the doctor): "Model & carbon", read only:
@@ -172,6 +173,48 @@ def carbon_now(decisions):
     return now
 
 
+BREATH_HZ = 4                                           # flow, thorax, abdomen: 4 values per second
+SIGNALS = ("flow", "thorax", "abdomen")
+
+
+def _valid(v):
+    return v is not None and not (isinstance(v, float) and math.isnan(v))
+
+
+def recording_info(spo2, received=None):
+    """raw_nights.spo2 (1 value per second) -> hours recorded and the share of seconds without a value.
+    The night's start time is not stored; `received` (raw_nights.recorded_at) is when it reached us."""
+    spo2 = spo2 or []
+    missing = sum(not _valid(v) for v in spo2) / len(spo2) if spo2 else None
+    return {"hours": len(spo2) / 3600, "missing": missing, "received": received}
+
+
+def breathing_per_minute(values, hz=BREATH_HZ):
+    """One breathing signal (4 values per second) -> its swing (max - min) per minute, None if no value.
+    A small swing = little breathing movement (apnea or hypopnea)."""
+    out, per_minute = [], 60 * hz
+    for m in range(0, len(values or []), per_minute):
+        ok = [v for v in values[m:m + per_minute] if _valid(v)]
+        out.append(max(ok) - min(ok) if ok else None)
+    return out
+
+
+def minute_slice(signals, minute, hz=BREATH_HZ):
+    """The raw values of one minute: 60 SpO2 values and 240 values of every breathing signal."""
+    out = {"spo2": (signals.get("spo2") or [])[minute * 60:(minute + 1) * 60]}
+    for name in SIGNALS:
+        out[name] = (signals.get(name) or [])[minute * 60 * hz:(minute + 1) * 60 * hz]
+    return out
+
+
+def default_minute(alerts, spo2_minutes):
+    """Which minute to look at first: the first alert, else the minute with the lowest SpO2, else 0."""
+    if alerts:
+        return int(alerts[0]["minute"])
+    valid = [(v, i) for i, v in enumerate(spo2_minutes or []) if v is not None]
+    return min(valid)[1] if valid else 0
+
+
 def alert_rows(alerts, limit_s=5.0):
     """alerts rows -> table for the doctor: when in the night, lowest SpO2, how fast it reached them."""
     out = []
@@ -245,7 +288,7 @@ PATIENT_SQL = """
 SELECT label, source_record, age, sex, bmi, diagnosis, comorbidities, medications, notes
 FROM patients WHERE patient_id = %s
 """
-SPO2_SQL = "SELECT spo2 FROM raw_nights WHERE night_id = %s"
+SIGNALS_SQL = "SELECT spo2, flow, thorax, abdomen, recorded_at FROM raw_nights WHERE night_id = %s"
 MODEL_SQL = "SELECT f1, trained_at FROM model_versions WHERE version = %s"
 ALERTS_SQL = ("SELECT minute, spo2_min, extract(epoch FROM stored_at - detected_at) AS latency_s "
               "FROM alerts WHERE night_id = %s ORDER BY minute")
@@ -285,15 +328,19 @@ class Database:
 
     def report(self, result_id):
         result = self.rows(RESULT_SQL, result_id)[0]
-        spo2 = self.rows(SPO2_SQL, result["night_id"])
+        signals = self.rows(SIGNALS_SQL, result["night_id"])
+        signals = signals[0] if signals else {}
         patient = self.rows(PATIENT_SQL, result["patient_id"])
-        raw = spo2[0]["spo2"] if spo2 else []
+        raw = signals.get("spo2") or []
         model = self.rows(MODEL_SQL, result["model_version"]) if result["model_version"] else []
         return {"result": result,
                 "patient": patient[0] if patient else {},
                 "model": model[0] if model else {},
                 "stats": spo2_stats(raw),
                 "spo2": spo2_per_minute(raw),
+                "recording": recording_info(raw, signals.get("recorded_at")),
+                "breathing": {n: breathing_per_minute(signals.get(n) or []) for n in SIGNALS},
+                "signals": {n: signals.get(n) or [] for n in ("spo2",) + SIGNALS},
                 "alerts": self.rows(ALERTS_SQL, result["night_id"]),
                 "trend": self.rows(TREND_SQL, result["patient_id"])}
 
@@ -321,6 +368,11 @@ def main():
         return Database()
 
     db = database()
+
+    @st.cache_data(ttl=60, show_spinner="Loading the night …")
+    def report(result_id):
+        return db.report(result_id)
+
     patients = db.patients()
     now = datetime.now()
     waiting = sum(1 for r in patients if r["to_review"])
@@ -352,7 +404,7 @@ def main():
                 st.rerun()
 
     choice = next(r for r in patients if r["result_id"] == st.session_state.result_id)
-    rep = db.report(choice["result_id"])
+    rep = report(choice["result_id"])
     res, pat, stats = rep["result"], rep["patient"], rep["stats"]
 
     # ---- the patient as a person and the night (UC4 steps 6-16)
@@ -375,6 +427,13 @@ def main():
         else:
             st.markdown(f"#### {night_story(res, stats, rep['alerts'])}")
             st.caption("Made from the numbers of the night (the language model was off).")
+        info = rep["recording"]
+        if info["hours"]:
+            st.caption(("Received " + f"{info['received']:%d %b %Y} · " if info["received"] else "")
+                       + f"{info['hours']:.1f} h recorded · signal missing {info['missing']:.1%}")
+        else:
+            st.caption("The signals of this night were deleted after 90 days (data privacy); "
+                       "the result and the alerts stay in the record.")
 
     left, right = st.columns([1.5, 1])
     with left, st.container(border=True):
@@ -407,6 +466,39 @@ def main():
                 f"- CO₂: analysis {co2_text(res['gco2'])}, summary {co2_text(res['llm_gco2'])}\n"
                 f"- Ready by 08:00: {'yes' if res['deadline_met'] else 'no' if res['deadline_met'] is False else '–'}\n"
                 f"- Recording: PhysioNet UCDDB, record {pat.get('source_record') or res['night_id']}")
+
+    if rep["recording"]["hours"]:
+        with st.container(border=True):
+            st.markdown("**Breathing during the night**")
+            st.caption("How much the airflow (nose), the chest and the belly moved in every minute. "
+                       "A drop means little breathing; red lines are the alert minutes.")
+            names = {"flow": "Airflow", "thorax": "Chest", "abdomen": "Belly"}
+            marks = pd.DataFrame({"hour": [a["minute"] / 60 for a in rep["alerts"]]}, columns=["hour"])
+            for name in SIGNALS:
+                values = rep["breathing"][name]
+                df = pd.DataFrame({"hour": [m / 60 for m in range(len(values))], "movement": values})
+                line = alt.Chart(df).mark_line().encode(
+                    x=alt.X("hour:Q", title=None), y=alt.Y("movement:Q", title=names[name]))
+                red = alt.Chart(marks).mark_rule(color="#d62728", opacity=0.4).encode(x="hour:Q")
+                st.altair_chart(line + red, width="stretch", height=110)
+
+        with st.container(border=True):
+            st.markdown("**Look closer at one minute**")
+            st.caption("The raw signals of one minute: oxygen once per second, breathing four times per second. "
+                       "In an obstructive apnea the airflow almost stops while the chest and the belly still move.")
+            last = max(len(rep["spo2"]) - 1, 0)
+            minute = st.slider("Minute of the night", 0, last,
+                               min(default_minute(rep["alerts"], rep["spo2"]), last),
+                               format="%d min", key=f"minute{choice['result_id']}")
+            one = minute_slice(rep["signals"], minute)
+            cols = st.columns(4)
+            for col, name, label, hz in zip(cols, ("spo2",) + SIGNALS,
+                                            ("Oxygen (SpO₂ %)", "Airflow", "Chest", "Belly"), (1, 4, 4, 4)):
+                df = pd.DataFrame({"second": [i / hz for i in range(len(one[name]))], "value": one[name]})
+                col.altair_chart(alt.Chart(df).mark_line().encode(
+                    x=alt.X("second:Q", title="second"),
+                    y=alt.Y("value:Q", title=label, scale=alt.Scale(zero=False))),
+                    width="stretch", height=160)
 
     with st.container(border=True):
         st.markdown(f"**Urgent alerts during the night** ({len(rep['alerts'])})")

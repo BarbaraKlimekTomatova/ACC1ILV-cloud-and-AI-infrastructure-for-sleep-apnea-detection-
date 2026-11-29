@@ -154,3 +154,18 @@ def test_alerts_energy_and_model_text():
                         {"f1": 0.906, "trained_at": datetime(2026, 11, 29)}) == \
         "accurate accurate-v1 (F1 0.91, trained 29 Nov 2026)"
     assert D.model_text({"model": "fast", "model_version": "rule-v1"}, {}) == "fast rule-v1"
+
+
+# ---------------------------------------------------------------- signals (points 3-5)
+def test_recording_info_breathing_and_minute_slice():
+    info = D.recording_info([95.0] * 3000 + [None] * 600, received="r")
+    assert info == {"hours": 1.0, "missing": 600 / 3600, "received": "r"}
+    assert D.recording_info([])["hours"] == 0 and D.recording_info([])["missing"] is None
+    flow = [0.0, 1.0] * 120 + [0.2, 0.3] * 120 + [None] * 240         # 3 minutes at 4 Hz
+    assert D.breathing_per_minute(flow) == [1.0, pytest.approx(0.1), None]
+    sig = {"spo2": list(range(180)), "flow": list(range(720)), "thorax": [], "abdomen": None}
+    one = D.minute_slice(sig, 1)
+    assert one["spo2"] == list(range(60, 120)) and one["flow"] == list(range(240, 480))
+    assert one["thorax"] == [] and one["abdomen"] == []
+    assert D.default_minute([{"minute": 7}], [90, 80]) == 7
+    assert D.default_minute([], [95, None, 82, 90]) == 2 and D.default_minute([], []) == 0

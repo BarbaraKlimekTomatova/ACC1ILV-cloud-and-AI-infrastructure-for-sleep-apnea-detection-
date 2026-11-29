@@ -40,6 +40,10 @@ package "services/doctor-dashboard/dashboard.py" {
     + trend_text(trend) : str
     + carbon_now(decisions) : dict
     + alert_rows(alerts) : list
+    + recording_info(spo2, received) : dict
+    + breathing_per_minute(values) : list
+    + minute_slice(signals, minute) : dict
+    + default_minute(alerts, spo2_minutes) : int
     + model_text(result, model) : str
     + energy_text(kwh) : str
     + decision_row(result_id, doctor, action, corrected_severity, comment) : dict

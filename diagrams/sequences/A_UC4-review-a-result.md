@@ -18,9 +18,9 @@ The dashboard pulls everything it shows from PostgreSQL. It does not need a Kafk
 1. **1–5:** the doctor opens the dashboard. It reads the patients with their newest results, alerts and decisions, sorts them by severity (severe first), marks nights with alerts or without a decision and shows the list.
 2. **6–8:** the doctor opens the report of one night. The dashboard reads the result: AHI, severity, model used, LLM summary.
 3. **9–10:** it reads the patient card from `patients` (age, sex, BMI, diagnosis, medication) and the F1 of the model version from `model_versions`.
-4. **11–12:** it reads the SpO₂ values of the night from `raw_nights` and the alert minutes with their latency (`stored_at − detected_at`, NFR < 5 s) from `alerts`.
+4. **11–12:** it reads the 4 signals of the night from `raw_nights` (SpO₂ 1 Hz; airflow, chest and belly 4 Hz) and the alert minutes with their latency (`stored_at − detected_at`, NFR < 5 s) from `alerts`.
 5. **13–14:** it reads the AHI of the patient's earlier nights.
-6. **15–16:** it draws the SpO₂ chart (alert minutes marked) and the AHI trend and shows the report: the patient, the night in plain words, the numbers at a glance and the charts.
+6. **15–16:** it draws the SpO₂ chart and the breathing per minute (alert minutes marked), a closer look at one minute and the AHI trend and shows the report: the patient, the night in plain words, the numbers at a glance and the charts.
 7. **17–18:** the doctor approves; the dashboard inserts a row into `decisions`: `result_id`, `doctor`, `action = approve`.
 8. **21–23:** the database returns the `decision_id`, the night is marked as reviewed and the doctor is back at the list.
 

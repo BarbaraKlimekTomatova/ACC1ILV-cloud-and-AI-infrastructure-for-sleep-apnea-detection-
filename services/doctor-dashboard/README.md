@@ -18,7 +18,9 @@ The page is called **Doctor's dashboard** and is written for people: plain words
    *Waiting for you*, *Already reviewed*; a coloured dot per severity.
 2. **The patient and the night:** the patient as a person (age, sex, BMI, why the test was ordered,
    medication), the night as a short story (the LLM summary, or a sentence made from the numbers when the
-   LLM is off), the SpO₂ chart over the hours of the night with the alert minutes as red points,
+   LLM is off), when the night was received, how long it was recorded and how much signal is missing, the SpO₂ chart
+   over the hours of the night with the alert minutes as red points, the breathing (airflow, chest, belly) per
+   minute, *Look closer at one minute* (the raw signals of one minute, 1 Hz and 4 Hz),
    *At a glance* (AHI, events, lowest and mean oxygen, time below 90 %, trend), *Urgent alerts during the night* (time,
    lowest SpO₂, how fast the alert reached the doctor, within 5 s) and *Technical details* (model, its F1 and training
    date from `model_versions`, carbon mode, region, energy in kWh, CO₂ of the analysis and of the summary, deadline 08:00, PhysioNet record), AHI of earlier tests.
