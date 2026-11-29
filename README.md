@@ -148,7 +148,7 @@ models/              trained models (*.joblib, made by model-trainer, not commit
 k8s/                 Kubernetes manifests, one file per service (see k8s/README.md), k8s/monitoring/ Prometheus + Grafana
 monitoring/          Prometheus config and rules (UC6 warnings), Grafana dashboards "AI & carbon" and "System health"
 notebooks/           pipeline_walkthrough.ipynb: one real night through all services, without Kafka or Docker; explore_db.ipynb: look at the tables
-scripts/             ahi_vs_clinical.py (doc/model-limits.md), compare_models.py (F1 / CPU / gCO₂, doc/co2-tradeoffs.md), compose-e2e.sh: whole flow in docker compose
+scripts/             ahi_vs_clinical.py (doc/model-limits.md), compare_models.py (F1 / CPU / gCO₂, doc/co2-tradeoffs.md), compose-e2e.sh: whole flow in docker compose, demo.sh: day / night / training switches for the kind demo
 ```
 
 ## Work split
