@@ -65,6 +65,20 @@ kubectl logs deployment/carbon-scheduler -f           # move / pause / resume / 
 
 Send the nights again: `bash k8s/e2e.sh` (nights already in `results` are not saved twice).
 
+### Demo: day, night, training (UC5, UC7)
+
+```
+bash scripts/demo.sh night      # simulated 23:00 without NO: high carbon -> detector moves to AT, max 1 pod, pause
+bash scripts/demo.sh day        # simulated 13:00: low carbon -> max 3 pods
+bash scripts/demo.sh fastday    # a whole simulated day in ~2.5 min
+bash scripts/demo.sh train      # training Job from the CronJob model-trainer
+bash scripts/demo.sh status     # HPA, detector pods and nodes, newest carbon decisions, Jobs
+bash scripts/demo.sh reset      # back to k8s/carbon-scheduler.yaml
+```
+
+The effect is visible in Headlamp, Grafana and in the folded part "IT support: model & carbon" of the
+doctor-dashboard.
+
 ### Stop
 
 ```

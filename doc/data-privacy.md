@@ -29,7 +29,7 @@ patients are invented (`db/init/09_insert_demo_patients.sql`).
 | Result of a night | `results` | AHI, severity, model, gCO₂, LLM summary | medical record | not deleted by the system (documentation duty of the doctor; in Austria 10 years, § 51 ÄrzteG) |
 | Urgent alerts | `alerts` | night, minute, lowest SpO₂, times | medical record | as `results` |
 | Doctor's decisions | `decisions` | approve / correct, comment | medical record (audit log) | never changed or deleted (INSERT only) |
-| Patient card | `patients` | pseudonym + fictional data | as long as the patient is in the programme | admin only |
+| Patient card | `patients` | pseudonym + fictional data | as long as the patient is in the programme | read by the doctor of the patient after login (the demo has no login), written only by the admin seed |
 | Carbon decisions | `carbon_decisions` | pause / resume / move / scale | 1 year | `retention.sql` (no personal data) |
 | Model versions | `model_versions`, PVC `models`, detector image | model, F1, gCO₂ | as long as needed | no personal data: a model is trained on PhysioNet nights only |
 | Metrics | Prometheus | counts and times (minutes, alerts, gCO₂, lag) | **8 days** (`--storage.tsdb.retention.time=8d`, a week for the drift rules) | Prometheus deletes old blocks |
@@ -44,7 +44,8 @@ a follow-up, after that the result and the alert minutes are enough.
 - **One database user per service** ([ADR 0007](../ADR/0007-one-postgresql-database-with-table-ownership.md),
   `db/init/08_create_users.sql`): every user reads all tables but writes only its own; no service user can
   delete. Only the admin (`postgres`) runs the retention script.
-- **doctor-dashboard**: the only user interface; it shows pseudonyms and writes only `decisions`.
+- **doctor-dashboard**: the only user interface; it shows pseudonyms and the patient card (fictional data) and writes only
+  `decisions`. In a real deployment it would sit behind a login, so only the doctor of the patient sees the card.
 - **LLM summary** ([ADR 0009](../ADR/0009-llm-summary-with-a-local-model.md)): a **local** model (Ollama), and
   the prompt has only the numbers of the night, no `patient_id`, so no health data leaves the system.
 - **Passwords**: `dev_<user>` for local development only; in Kubernetes they come from the Secret `apnea-db`,

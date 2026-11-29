@@ -55,16 +55,20 @@ DASH -> DB : SELECT result of the night\n(AHI, severity, model, llm_summary)
 activate DB
 DB --> DASH : result
 deactivate DB
-DASH -> DB : SELECT raw_nights.spo2 and alerts of the night
+DASH -> DB : SELECT patient card (patients)\nand F1 of the model (model_versions)
 activate DB
-DB --> DASH : SpO2 per second, alert minutes
+DB --> DASH : age, sex, BMI, diagnosis, medication, F1
+deactivate DB
+DASH -> DB : SELECT the 4 signals of the night\n(raw_nights) and its alerts
+activate DB
+DB --> DASH : SpO2 1 Hz, breathing 4 Hz,\nalert minutes and their latency
 deactivate DB
 DASH -> DB : SELECT AHI of the patient's earlier nights
 activate DB
 DB --> DASH : AHI per night
 deactivate DB
-DASH -> DASH : draw the SpO2 chart (alert minutes marked)\nand the AHI trend
-DASH --> DOC : report: AHI, severity, summary, charts
+DASH -> DASH : draw the SpO2 and breathing charts\n(alert minutes marked), one minute closer, AHI trend
+DASH --> DOC : report: patient, AHI, severity,\nsummary, charts
 deactivate DASH
 
 alt the doctor agrees
