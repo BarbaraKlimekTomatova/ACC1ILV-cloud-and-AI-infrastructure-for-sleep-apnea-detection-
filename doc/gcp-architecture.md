@@ -2,6 +2,10 @@
 
 Draft – how our system could run on Google Cloud. Locally we use kind; on GCP we use the same Kubernetes manifests.
 
+> **Target architecture, not the current deployment.** For the course demo we run kind on one Compute Engine VM
+> in europe-north1 instead of GKE ([ADR 0015](../ADR/0015-gcp-deployment-on-one-vm-with-kind.md)). The steps are
+> in [deployment_gcp/README.md](deployment_gcp/README.md).
+
 ## Overview
 
 ```

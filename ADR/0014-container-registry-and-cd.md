@@ -35,5 +35,7 @@ push and pull request before.
 - doc/gcp-architecture.md (draft) names Artifact Registry. GKE can pull from ghcr.io as well (public
   packages, or an `imagePullSecret` with a read-only token); moving to Artifact Registry later only changes
   the `REGISTRY` and the login step of `cd.yml`.
+- The current GCP deployment is kind on one VM (ADR 0015). Its API server is only reachable on the VM, so the
+  deploy step does not run there; we deploy with `k8s/apps.sh` on the VM.
 - Building 8 images on every push to `main` costs CI energy; the build cache (`type=gha`) and the
   `paths` filter keep it small, and pull requests only run the tests.

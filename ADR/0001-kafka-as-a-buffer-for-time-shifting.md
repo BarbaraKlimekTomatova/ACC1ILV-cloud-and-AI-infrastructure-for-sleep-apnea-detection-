@@ -19,7 +19,8 @@ We use Kafka for the data between the services (`raw-signals`, `apnea-events`; `
 `k8s/base/kafka.yaml`). The nights survive a **restart** of the broker or of a pod, because the messages and the
 consumer offsets are on the volume. They do not survive the loss of that volume. On GKE we run **3 brokers with
 replication factor 3 and `min.insync.replicas = 2`** ([doc/gcp-architecture.md](../doc/gcp-architecture.md)),
-so one broker can fail without data loss.
+so one broker can fail without data loss. The current GCP demo deployment runs kind on one VM and therefore
+also has **1 broker** (ADR 0015).
 
 ## Consequences
 - Time-shifting is possible without extra code: pausing = not reading.

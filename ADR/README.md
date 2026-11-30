@@ -18,5 +18,6 @@ The decisions that shape our architecture. Small technology choices (kind, JSON 
 | [0012](0012-at-least-once-delivery-idempotent-consumers.md) | At-least-once delivery and idempotent consumers | UC1, UC2, UC3 |
 | [0013](0013-model-file-inside-the-detector-image.md) | Start model in the detector image, new models through `model_versions` | UC2, UC7 |
 | [0014](0014-container-registry-and-cd.md) | Container registry (ghcr.io) and continuous deployment | all, UC7 |
+| [0015](0015-gcp-deployment-on-one-vm-with-kind.md) | GCP deployment on one Compute Engine VM with kind in europe-north1 (instead of GKE for the demo) | all |
 
 Each ADR has the sections status, context, options, decision and consequences (including the sustainability trade-offs).
