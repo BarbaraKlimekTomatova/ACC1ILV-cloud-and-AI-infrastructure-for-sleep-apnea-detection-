@@ -21,8 +21,7 @@ The night analysis is **not urgent**: the result only has to be ready for the do
 4. [Sustainability and deployment](#4-sustainability-and-deployment)
 5. [Operations, observability and CI/CD](#5-operations-observability-and-cicd)
 6. [About the project and use cases](#6-about-the-project-and-use-cases)
-7. [Repository structure](#7-repository-structure)
-8. [Work split](#8-work-split)
+7. [Work split](#7-work-split)
 
 ---
 
@@ -226,7 +225,7 @@ We use **GitHub Actions** with 13 workflows in [.github/workflows/](.github/work
 - **Two Grafana dashboards** ([monitoring/grafana/dashboards/](monitoring/grafana/dashboards/)):
   - *System health*: services up, pods per service, Kafka lag, detector paused, alert latency.
   - *AI & carbon*: model confidence, uncertain minutes, share of event minutes, gCO₂ per night / LLM summary / hour, carbon mode, carbon intensity per region.
-- **Alert rules** for our goals ([monitoring/prometheus/rules/](monitoring/prometheus/rules/)): `ServiceDown`, `AlertPathLag`, `AlertLatencyHigh`, `AlertsDropped`, `ModelConfidenceDrift`, `ModelLowConfidence`, `ApneaEventShareDrift`, `DetectorPausedLong`.
+- **Alert rules** for our goals ([monitoring/prometheus/rules/](monitoring/prometheus/rules/)): `ServiceDown`, `AlertPathLag`, `AlertLatencyHigh`, `AlertsDropped`, `ModelConfidenceDrift`, `ModelLowConfidence`, `ApneaEventShareDrift`, `DetectorPausedLong`, `DetectorLagHigh`, `DeadlineMissed`, `SimulatorDeliveryFailed`.
 - **Measured results** of the non-functional requirements: [doc/nfr-results.md](doc/nfr-results.md).
 - **Kubernetes view:** Headlamp and k9s for pods, nodes, events and logs.
 
@@ -271,9 +270,117 @@ The actors are outside our system: the home device, the doctor, the external car
 
 ## 7. Work split
 
-| | Barbara | Aliénor |
-| --- | --- | --- |
-| Services | apnea-detector, ahi-triage, model-trainer (+ F1 gate), doctor-dashboard, shared feature code | device-simulator, alert-check, alert-service, carbon-scheduler, fast model (rule), Kafka message builders |
-| Data | data pipeline (PhysioNet), tables `raw_nights`, `results`, `model_versions`, topic `apnea-events` | tables `patients`, `alerts`, `decisions`, `carbon_decisions`, DB users, topics `raw-signals`, `alerts`, `carbon-signal` |
-| Infrastructure | Kubernetes manifests of her services, Google Cloud scripts, CD (`cd.yml`) | `docker-compose.yml`, Kubernetes base (kind, Strimzi, PostgreSQL), Prometheus and Grafana, Kafka exporter |
-| Design | use cases and ADRs 0001–0009 (together), sequence diagrams UC1–UC3 (together), UC6, UC7, ER, component and deployment diagr
+In the order we built it: design → data → model → services → containers and CI/CD → Kubernetes → monitoring and carbon → demo.
+
+The whole system runs on kind and on one Google Cloud VM (ADR 0015), with the alert path, the doctor-dashboard, the carbon-aware
+behaviour, monitoring and CI/CD. Still to measure: a Kafka broker restart without data loss ([doc/nfr-results.md](doc/nfr-results.md)).
+
+### 1. Design
+
+| Task | Owner |
+| --- | --- |
+| Use cases, non-functional requirements | both |
+| ADRs 0001–0009 ([ADR/](ADR/README.md)), incl. 0008 (one feature code for training and live) and 0009 (LLM summary with a small local model) | both |
+| ADR 0010 (how we measure CO₂), 0011 (open PhysioNet data), 0012 (at-least-once delivery, idempotent consumers), 0013 (start model in the detector image, new models through `model_versions`), 0014 (container registry and CD), 0015 (Google Cloud on one VM with kind) | Aliénor |
+| Use case diagram | both |
+| Database schema (ER diagram) + [doc/database-tables.md](doc/database-tables.md) | both |
+| Sequence diagrams UC1–UC3 (one diagram), UC6, UC7 ([`diagrams/sequences/`](diagrams/sequences/README.md)) | both / Barbara |
+| Sequence diagrams UC4, UC5 ([`diagrams/sequences/`](diagrams/sequences/README.md)) | Aliénor |
+| Class diagrams of apnea-detector, ahi-triage, model-trainer, doctor-dashboard ([`diagrams/classes/`](diagrams/classes/README.md)) | Barbara |
+| Class diagrams of device-simulator, alert-check + alert-service, carbon-scheduler ([`diagrams/classes/`](diagrams/classes/README.md)) | Aliénor |
+| Common class diagram ([`class-common`](diagrams/classes/B_class-common.puml): `features.py`, `fast_model.py`) | Barbara |
+| Architecture overview, not UML ([`diagrams/overview/`](diagrams/overview/README.md)) | Barbara |
+| Component diagram with interfaces ([`diagrams/components/`](diagrams/components/README.md)) | both |
+| Deployment diagram in UML notation (Kubernetes, regions, CI/CD) ([`diagrams/deployment/`](diagrams/deployment/README.md)) | both |
+| C4 / 4+1 views: a table that maps our diagrams to the views of the course (6-uml), see [3.3 UML diagrams](#33-uml-diagrams) | both |
+
+### 2. Data, database and Kafka
+
+| Task | Owner |
+| --- | --- |
+| Data pipeline `data/01_download.py`, `02_clean.py` ([DATA.md](data/DATA.md)) | Barbara |
+| Tables `raw_nights`, `results`, `model_versions` | Barbara |
+| Tables `patients`, `alerts`, `decisions`, `carbon_decisions`, DB users (`08_create_users.sql`), demo patients (`09_insert_demo_patients.sql`) | Aliénor |
+| Kafka topics and JSON schemas ([kafka/](kafka/README.md)) | both |
+| Message builder `apnea-events` | Barbara |
+| Message builders `raw-signals`, `alerts`, `carbon-signal` | Aliénor |
+| Tests of the message builders `raw-signals`, `alerts`, `carbon-signal` and of the 4 example messages (`tests/data/test_kafka_messages.py`) | Aliénor |
+| Tests of the message builder `apnea-events` (`tests/data/test_result_messages.py`) | Barbara |
+| Topic `night-results` removed: nobody read it, the dashboard reads the table `results` (professor feedback UC4) | Barbara |
+| `docker-compose.yml` (PostgreSQL, Kafka, topics) | Aliénor |
+| Notebook `pipeline_walkthrough.ipynb`: one night through all services | Aliénor |
+| Notebooks: move `explore_db.ipynb` to `notebooks/`, update the walkthrough text, do not overwrite `models/` | Aliénor |
+| Data privacy and retention: pseudonyms, what is stored where and for how long (Kafka 7 days, PostgreSQL) ([doc/data-privacy.md](doc/data-privacy.md), `db/maintenance/retention.sql`) | Aliénor |
+
+### 3. AI model
+
+| Task | Owner |
+| --- | --- |
+| Shared per-minute features `services/common/features.py` | Barbara |
+| Accurate model (F1 0.906 on held-out Apnea-ECG) | Barbara |
+| Fast model as a rule (SpO₂ drop ≥ 3 % in this or the previous minute, `services/common/fast_model.py`): F1 0.832 on the held-out nights (gate ≥ 0.80), used by the detector in its fast mode | Aliénor |
+| Run `notebooks/pipeline_walkthrough.ipynb` again so parts 4 and 5 show the fast model | Aliénor |
+| Model comparison script: F1, run time and gCO₂ of the accurate model, a small tree and the rule (`scripts/compare_models.py`, [doc/co2-tradeoffs.md](doc/co2-tradeoffs.md)) | Aliénor |
+
+### 4. Services
+
+| Task | Owner |
+| --- | --- |
+| `device-simulator` (UC1, normal / speed / burst modes) | Aliénor |
+| `apnea-detector` (UC2, UC5) | Barbara |
+| Detector without its own alert loop: one alert path, only `alert-check` (UC3, ADR 0002) | Barbara |
+| Trained model reaches the detector: model file in `model_versions`, F1 gate in the training Job, detector loads the newest approved model (UC7, ADR 0013) | Barbara |
+| `alert-check` as its own service (UC3, consumer group `alert-check`, never paused) | Aliénor |
+| `ahi-triage` (UC2) | Barbara |
+| LLM summary for the doctor in `ahi-triage` with local Ollama (UC2 step 8) | Barbara |
+| `alert-service` (UC3): `alerts` topic → table `alerts`, double alerts skipped, latency in `/metrics` | Aliénor |
+| Grouped alerts: at most 1 per 10 min per patient (`GROUP_MINUTES` in alert-service) | Aliénor |
+| `carbon-scheduler` (UC5, regions AT / NO / PL, `carbon-signal`, `carbon_decisions`) | Aliénor |
+| `model-trainer` + F1 gate (UC7) | Barbara |
+| `carbon_wait.py`: training checks for `low_carbon` on `carbon-signal` (UC7, A2) | Barbara |
+| Training in a low-carbon window without waiting: suspended CronJob = template, the carbon-scheduler starts the Job (ADR 0005) | Barbara |
+| `doctor-dashboard` (UC3, UC4, Streamlit, `services/doctor-dashboard/`), tests incl. a real PostgreSQL | Barbara |
+
+### 5. Containers and CI/CD
+
+| Task | Owner |
+| --- | --- |
+| Dockerfiles of apnea-detector, ahi-triage, model-trainer | Barbara |
+| Dockerfile of device-simulator | Aliénor |
+| device-simulator Dockerfile builds from git only (generate the demo messages in the image) | Aliénor |
+| Dockerfiles of alert-check, alert-service, carbon-scheduler (+ all three in `docker-compose.yml`) | Aliénor |
+| Dockerfile of doctor-dashboard, K8s manifest (`k8s/doctor-dashboard.yaml`), docker compose, CI (`doctor-dashboard.yml`) | Barbara |
+| CI: tests of apnea-detector, ahi-triage, model-trainer | Barbara |
+| CI: F1 gate in GitHub Actions (`model-trainer.yml`) | Barbara |
+| CI: tests of device-simulator | Aliénor |
+| CI: run the message builder tests (`tests/data`, workflow `kafka-messages`) | Aliénor |
+| CI: tests of alert-check, alert-service, carbon-scheduler (one workflow each, + image build) | Aliénor |
+| CD: build and push images to the registry, deploy (`cd.yml`, ghcr.io, ADR 0014; train + F1 gate first, deploy only with the secret `KUBE_CONFIG`) | Barbara |
+
+### 6. Kubernetes
+
+| Task | Owner |
+| --- | --- |
+| Base: Kafka (Strimzi), PostgreSQL, node labels AT / NO / PL ([k8s/base/](k8s/base/install.sh), [k8s/kind/cluster.yaml](k8s/kind/cluster.yaml)) | Aliénor |
+| apnea-detector Deployment + HPA (1–3 pods), ahi-triage Deployment ([k8s/](k8s/README.md)) | Barbara |
+| model-trainer: suspended CronJob (template of the training Job) + PVC for the models, DB and LLM Secrets | Barbara |
+| Kafka topics in Kubernetes (KafkaTopic resources), device-simulator as a Job (`k8s/jobs/device-simulator.yaml`), Deployments of Aliénor's other services (`k8s/alert-check.yaml`, `alert-service.yaml`, `carbon-scheduler.yaml`, `doctor-dashboard.yaml`) | Aliénor |
+| Carbon-aware redeployment and scaling (UC5, ADR 0004): carbon-scheduler patches the detector's node affinity and the HPA maximum (RBAC: only these two objects of the detector) | Aliénor |
+| Carbon-aware training (UC5, UC7, ADR 0005): in low carbon the carbon-scheduler starts a Job from the CronJob model-trainer when the newest model is older than 7 days (RBAC: read that CronJob, create Jobs) | Barbara |
+| Local cluster on kind (`k8s/kind/cluster.yaml`, `k8s/base/install.sh`, `k8s/apps.sh`), Google Cloud on one VM with kind ([ADR 0015](ADR/0015-gcp-deployment-on-one-vm-with-kind.md), [doc/deployment_gcp/](doc/deployment_gcp/README.md)) | both |
+
+### 7. Monitoring and carbon footprint
+
+| Task | Owner |
+| --- | --- |
+| Prometheus `/metrics` in apnea-detector (8000) and ahi-triage (8001) | Barbara |
+| CO₂ per night in apnea-detector (CPU time × power × carbon intensity), CodeCarbon in model-trainer | Barbara |
+| CO₂ of every LLM call (`llm_gco2`, ADR 0009) | Barbara |
+| Prometheus + Grafana dashboard "System health" (compose profile `monitoring`, `k8s/monitoring/`, rules tested with `promtool`) | Aliénor |
+| Prometheus `/metrics` in alert-check, alert-service (alert latency < 5 s), carbon-scheduler | Aliénor |
+| Prometheus `/metrics` in device-simulator (8005) | Aliénor |
+| Kafka exporter: lag of the nights waiting in Kafka (ADR 0006) | Aliénor |
+| Grafana dashboard "AI & carbon" ([monitoring/](monitoring/README.md)) | Barbara |
+| Carbon-aware model switching: carbon-scheduler sends the mode, the detector switches to the fast model | Aliénor |
+| Grafana shows the CO₂ saved against the F1 lost ("System health", row Trade-off) | Aliénor |
+| UC6: drift and low-confidence warnings (Prometheus rules, tested with `promtool`) | both |

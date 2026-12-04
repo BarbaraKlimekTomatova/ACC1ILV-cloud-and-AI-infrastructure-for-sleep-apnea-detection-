@@ -1,7 +1,7 @@
 # Kubernetes manifests
 
-Plain YAML, one file per service, applied with `kubectl apply -f`. Locally on kind; on GKE the same files with a few
-changes (3 Kafka brokers, ghcr.io images): [gke/README.md](gke/README.md), architecture in [doc/gcp-architecture.md](../doc/gcp-architecture.md).
+Plain YAML, one file per service, applied with `kubectl apply -f`. Locally on kind, and on Google Cloud on one VM with kind ([ADR 0015](../ADR/0015-gcp-deployment-on-one-vm-with-kind.md), [doc/deployment_gcp/](../doc/deployment_gcp/README.md)).
+A GKE setup with the same files and a few changes (3 Kafka brokers, ghcr.io images) is planned but not used for the demo: [gke/README.md](gke/README.md), architecture in [doc/gcp-architecture.md](../doc/gcp-architecture.md).
 
 | File | What | Owner |
 |---|---|---|
