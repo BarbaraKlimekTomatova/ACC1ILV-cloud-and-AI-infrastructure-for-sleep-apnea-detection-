@@ -38,9 +38,7 @@ We test the code on three levels:
 - **Whole flow in Kubernetes:** [k8s/e2e.sh](k8s/e2e.sh) sends the 5 demo nights through all services on kind and checks that every night has a result.
 - **Whole flow in docker compose:** [scripts/compose-e2e.sh](scripts/compose-e2e.sh) does the same without Kubernetes.
 - **One night step by step:** [notebooks/pipeline_walkthrough.ipynb](notebooks/pipeline_walkthrough.ipynb) runs one real night through the service code without Kafka or Docker.
-
-![pytest output](doc/img/pytest.png)
-![e2e.sh output](doc/img/e2e.png)
+ 
 
 ### 1.2 AI model integration
 
@@ -164,7 +162,10 @@ Containers = architecture overview (not UML), deployment diagram, Components = c
 - **Google Cloud:** the same scripts run on one Compute Engine VM (`apnea-vm`, `e2-standard-4`, Spot) in **europe-north1 (Finland)**: about 39 gCO₂/kWh and 98 % carbon-free energy, compared to about 643 gCO₂/kWh in Warsaw. One Spot VM costs almost nothing when it is stopped. Why we chose this over other options: [ADR 0015](ADR/0015-gcp-deployment-on-one-vm-with-kind.md), guide: [doc/deployment_gcp/](doc/deployment_gcp/README.md).
 
 ![Headlamp: nodes with regions](doc/img/headlamp-nodes.png)
-![Google Cloud VM](doc/img/gcp-vm.png)
+
+Autoscaling 1 → 3
+![Autoscaling 1 → 3](doc/img/hpa-scaling.png)
+
 
 ### 4.2 Carbon footprint assessment
 
@@ -230,7 +231,7 @@ We use **GitHub Actions** with 13 workflows in [.github/workflows/](.github/work
 - **Kubernetes view:** Headlamp and k9s for pods, nodes, events and logs.
 
 ![Grafana System health](doc/img/grafana-system-health.png)
-![Prometheus alerts](doc/img/prometheus-alerts.png)
+![Prometheus: CO2 of the detector](doc/img/prometheus-co2.png)
 
 ---
 
@@ -275,5 +276,4 @@ The actors are outside our system: the home device, the doctor, the external car
 | Services | apnea-detector, ahi-triage, model-trainer (+ F1 gate), doctor-dashboard, shared feature code | device-simulator, alert-check, alert-service, carbon-scheduler, fast model (rule), Kafka message builders |
 | Data | data pipeline (PhysioNet), tables `raw_nights`, `results`, `model_versions`, topic `apnea-events` | tables `patients`, `alerts`, `decisions`, `carbon_decisions`, DB users, topics `raw-signals`, `alerts`, `carbon-signal` |
 | Infrastructure | Kubernetes manifests of her services, Google Cloud scripts, CD (`cd.yml`) | `docker-compose.yml`, Kubernetes base (kind, Strimzi, PostgreSQL), Prometheus and Grafana, Kafka exporter |
-| Design | use cases and ADRs 0001–0009 (together), sequence diagrams UC1–UC3 (together), UC6, UC7, ER, component and deployment diagrams (together), data flow, class diagrams of her services | use cases and ADRs 0001–0009 (together), ADRs 0010–0014, sequence diagrams UC1–UC3 (together), UC4, UC5, ER, component and deployment diagrams (together), class diagrams of her services |
-
+| Design | use cases and ADRs 0001–0009 (together), sequence diagrams UC1–UC3 (together), UC6, UC7, ER, component and deployment diagr
