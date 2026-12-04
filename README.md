@@ -75,10 +75,6 @@ We test the code on three levels:
 
 ### 3.1 System architecture
 
-![Architecture overview: three flows](diagrams/overview/B_data-flow.png)
-
-The flow of one night: `device-simulator` → **raw-signals** → `apnea-detector` → **apnea-events** → `ahi-triage` → table `results` → `doctor-dashboard`.
-
 **Services**
 
 | Microservice | Use cases | What it does | Its data | Owner |
